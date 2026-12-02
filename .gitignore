@@ -1,0 +1,22 @@
+# Go
+*.exe
+*.test
+*.out
+/backend/bin/
+
+# Env / secrets
+.env
+*.env
+config.local.*
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
+
+# graphify output
+graphify-out/
+
+# Frontend
+node_modules/
+dist/

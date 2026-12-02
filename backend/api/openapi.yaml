@@ -1,0 +1,695 @@
+openapi: 3.0.3
+info:
+  title: Zarsanj API
+  version: 1.0.0
+  description: |
+    Gold-shop accounting API. This file is the contract between backend and frontend.
+
+    **Units.** Money is an integer number of **rials**. Weight is an integer number of **milligrams**
+    (1 g = 1000 mg). Never floats. Gold prices are rials per gram of 18-karat gold; other karats are
+    derived as `price18 * karat / 18`.
+
+    **Rates in basis points.** 1% = 100 bps. Item wage (`wage_type=percent`) and invoice-line `profit_bps`
+    are basis points of the line's gold amount. VAT (default 1000 bps = 10%) is charged on wage + profit
+    of sales and returns only.
+
+    **Auth.** `POST /auth/login` returns a JWT. Send it as `Authorization: Bearer <token>`.
+    Roles: `owner` (everything) and `cashier` (customers, read items/prices/stock, invoices, payments,
+    customer ledger). Owner-only endpoints are marked.
+
+    **Dates.** Timestamps are RFC 3339 (UTC). Date query params (`from`, `to`) are inclusive
+    `YYYY-MM-DD` in Tehran time, Gregorian; convert to/from Jalali in the frontend.
+
+    **Errors.** Always `{"error":{"code":"...","message":"..."}}` with codes `invalid_json`,
+    `invalid_input` (400), `unauthorized` (401), `forbidden` (403), `not_found` (404),
+    `conflict` (409), `internal_error` (500).
+
+    **Lists** return `{"data":[...],"total":N,"limit":L,"offset":O}`; use `limit` (max 200, default 20) and `offset`.
+servers:
+  - url: http://localhost:8080
+security:
+  - bearer: []
+tags:
+  - {name: auth}
+  - {name: customers}
+  - {name: items}
+  - {name: prices}
+  - {name: inventory}
+  - {name: invoices}
+  - {name: payments}
+  - {name: ledger}
+  - {name: reports}
+paths:
+  /health:
+    get:
+      tags: [auth]
+      summary: Liveness and database check
+      security: []
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: object, properties: {status: {type: string}, service: {type: string}, database: {type: string}}}}}}
+        "503": {description: database unreachable}
+  /auth/login:
+    post:
+      tags: [auth]
+      summary: Log in
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties: {username: {type: string}, password: {type: string}}
+      responses:
+        "200":
+          description: Token and user
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: {type: string}
+                  token_type: {type: string, example: Bearer}
+                  user: {$ref: "#/components/schemas/User"}
+        "401": {$ref: "#/components/responses/Error"}
+  /auth/me:
+    get:
+      tags: [auth]
+      summary: Current user
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/User"}}}}
+        "401": {$ref: "#/components/responses/Error"}
+  /users:
+    post:
+      tags: [auth]
+      summary: Create a user (owner only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, username, password, role]
+              properties:
+                name: {type: string}
+                username: {type: string, minLength: 3}
+                password: {type: string, minLength: 8}
+                role: {type: string, enum: [owner, cashier]}
+      responses:
+        "201": {description: created, content: {application/json: {schema: {$ref: "#/components/schemas/User"}}}}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /customers:
+    get:
+      tags: [customers]
+      summary: List customers and suppliers
+      parameters:
+        - {name: q, in: query, description: "Search in name or mobile", schema: {type: string}}
+        - {name: kind, in: query, schema: {type: string, enum: [customer, supplier]}}
+        - {$ref: "#/components/parameters/limit"}
+        - {$ref: "#/components/parameters/offset"}
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/CustomerList"}}}}
+    post:
+      tags: [customers]
+      summary: Create a customer or supplier
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/CustomerInput"}}}
+      responses:
+        "201": {description: created, content: {application/json: {schema: {$ref: "#/components/schemas/Customer"}}}}
+        "400": {$ref: "#/components/responses/Error"}
+  /customers/{id}:
+    parameters: [{$ref: "#/components/parameters/id"}]
+    get:
+      tags: [customers]
+      summary: Get one customer
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/Customer"}}}}
+        "404": {$ref: "#/components/responses/Error"}
+    put:
+      tags: [customers]
+      summary: Replace a customer
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/CustomerInput"}}}
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/Customer"}}}}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [customers]
+      summary: Delete a customer (owner only; 409 if invoices or payments exist)
+      responses:
+        "204": {description: deleted}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /customers/{id}/ledger:
+    parameters: [{$ref: "#/components/parameters/id"}]
+    get:
+      tags: [ledger]
+      summary: Account history and balance of a customer
+      description: |
+        `balance_rial > 0` means the customer owes the shop (debtor); `< 0` means the shop owes them.
+        `balance_gold_mg` is the rial balance converted to 18-karat milligrams at today's price (null if no price yet).
+        Sales and shop payments raise the balance; purchases, returns and payments received lower it.
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/Ledger"}}}}
+        "404": {$ref: "#/components/responses/Error"}
+  /items:
+    get:
+      tags: [items]
+      summary: List items
+      parameters:
+        - {name: q, in: query, description: "Search in name or code", schema: {type: string}}
+        - {name: category, in: query, schema: {$ref: "#/components/schemas/Category"}}
+        - {name: karat, in: query, schema: {type: integer, minimum: 1, maximum: 24}}
+        - {$ref: "#/components/parameters/limit"}
+        - {$ref: "#/components/parameters/offset"}
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/ItemList"}}}}
+    post:
+      tags: [items]
+      summary: Create an item (owner only)
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/ItemInput"}}}
+      responses:
+        "201": {description: created, content: {application/json: {schema: {$ref: "#/components/schemas/Item"}}}}
+        "400": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /items/{id}:
+    parameters: [{$ref: "#/components/parameters/id"}]
+    get:
+      tags: [items]
+      summary: Get one item
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/Item"}}}}
+        "404": {$ref: "#/components/responses/Error"}
+    put:
+      tags: [items]
+      summary: Replace an item (owner only)
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/ItemInput"}}}
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/Item"}}}}
+        "400": {$ref: "#/components/responses/Error"}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [items]
+      summary: Delete an item (owner only; 409 if it has stock history)
+      responses:
+        "204": {description: deleted}
+        "404": {$ref: "#/components/responses/Error"}
+        "409": {$ref: "#/components/responses/Error"}
+  /prices:
+    get:
+      tags: [prices]
+      summary: Price history, newest first
+      parameters: [{$ref: "#/components/parameters/limit"}, {$ref: "#/components/parameters/offset"}]
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/PriceList"}}}}
+    post:
+      tags: [prices]
+      summary: Record today's price (owner only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [price18_per_gram]
+              properties:
+                price18_per_gram: {type: integer, format: int64, description: Rials per gram of 18-karat gold, example: 98000000}
+      responses:
+        "201": {description: created, content: {application/json: {schema: {$ref: "#/components/schemas/PriceView"}}}}
+        "400": {$ref: "#/components/responses/Error"}
+  /prices/latest:
+    get:
+      tags: [prices]
+      summary: Latest price with the derived price of common karats
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/PriceView"}}}}
+        "404": {description: no price recorded yet, content: {application/json: {schema: {$ref: "#/components/schemas/ErrorBody"}}}}
+  /inventory:
+    get:
+      tags: [inventory]
+      summary: Current stock per item
+      parameters:
+        - {name: category, in: query, schema: {$ref: "#/components/schemas/Category"}}
+        - {name: karat, in: query, schema: {type: integer, minimum: 1, maximum: 24}}
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {type: array, items: {$ref: "#/components/schemas/Stock"}}
+  /inventory/movements:
+    get:
+      tags: [inventory]
+      summary: Stock movement history, newest first
+      parameters:
+        - {name: item_id, in: query, schema: {type: integer, format: int64}}
+        - {$ref: "#/components/parameters/limit"}
+        - {$ref: "#/components/parameters/offset"}
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/MovementList"}}}}
+  /inventory/opening:
+    post:
+      tags: [inventory]
+      summary: Record the opening stock of an item, once per item (owner only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [item_id, weight_mg, quantity]
+              properties:
+                item_id: {type: integer, format: int64}
+                weight_mg: {type: integer, format: int64}
+                quantity: {type: integer}
+                note: {type: string}
+      responses:
+        "201": {description: created, content: {application/json: {schema: {$ref: "#/components/schemas/Movement"}}}}
+        "400": {$ref: "#/components/responses/Error"}
+  /invoices:
+    get:
+      tags: [invoices]
+      summary: List invoices, newest first
+      parameters:
+        - {name: customer_id, in: query, schema: {type: integer, format: int64}}
+        - {name: kind, in: query, schema: {$ref: "#/components/schemas/InvoiceKind"}}
+        - {$ref: "#/components/parameters/from"}
+        - {$ref: "#/components/parameters/to"}
+        - {$ref: "#/components/parameters/limit"}
+        - {$ref: "#/components/parameters/offset"}
+      responses:
+        "200": {description: ok (lines are not included in lists), content: {application/json: {schema: {$ref: "#/components/schemas/InvoiceList"}}}}
+    post:
+      tags: [invoices]
+      summary: Create an invoice
+      description: |
+        One database transaction: prices the lines, checks stock (sales cannot go negative), stores the
+        invoice and its stock movements. Line math: `gold = weight_mg * unit_price / 1000`;
+        `wage` = item wage (percent of gold, or rials per gram); `profit = gold * profit_bps / 10000`;
+        `vat = (wage + profit) * vat_bps / 10000`. Purchases are priced at gold value only.
+        Stock: sale takes out, purchase and sale_return put in.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/InvoiceInput"}}}
+      responses:
+        "201": {description: created, content: {application/json: {schema: {$ref: "#/components/schemas/Invoice"}}}}
+        "400": {description: "Bad input, no price recorded, or not enough stock", content: {application/json: {schema: {$ref: "#/components/schemas/ErrorBody"}}}}
+  /invoices/{id}:
+    parameters: [{$ref: "#/components/parameters/id"}]
+    get:
+      tags: [invoices]
+      summary: Get an invoice with its lines
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/Invoice"}}}}
+        "404": {$ref: "#/components/responses/Error"}
+  /payments:
+    get:
+      tags: [payments]
+      summary: List payments, newest first
+      parameters:
+        - {name: customer_id, in: query, schema: {type: integer, format: int64}}
+        - {name: invoice_id, in: query, schema: {type: integer, format: int64}}
+        - {$ref: "#/components/parameters/from"}
+        - {$ref: "#/components/parameters/to"}
+        - {$ref: "#/components/parameters/limit"}
+        - {$ref: "#/components/parameters/offset"}
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/PaymentList"}}}}
+    post:
+      tags: [payments]
+      summary: Record a payment (receive from or pay to a customer)
+      description: |
+        `method=gold` needs `weight_mg` and `karat`; the rial `amount` is computed from today's price.
+        Other methods need `amount`. With `invoice_id`, the invoice must belong to the customer, the
+        direction must match (sale: receive; purchase and sale_return: pay) and the payment cannot exceed
+        the unpaid amount. Omit `invoice_id` for an on-account payment.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/PaymentInput"}}}
+      responses:
+        "201": {description: created, content: {application/json: {schema: {$ref: "#/components/schemas/Payment"}}}}
+        "400": {$ref: "#/components/responses/Error"}
+  /payments/{id}:
+    parameters: [{$ref: "#/components/parameters/id"}]
+    get:
+      tags: [payments]
+      summary: Get one payment
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/Payment"}}}}
+        "404": {$ref: "#/components/responses/Error"}
+  /ledger/totals:
+    get:
+      tags: [ledger]
+      summary: Debtors, creditors and their grand totals (owner only)
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/Balances"}}}}
+  /reports/sales:
+    get:
+      tags: [reports]
+      summary: Sales per day or month, net of returns (owner only)
+      parameters:
+        - {$ref: "#/components/parameters/from"}
+        - {$ref: "#/components/parameters/to"}
+        - {name: group, in: query, schema: {type: string, enum: [day, month], default: day}}
+        - {name: format, in: query, schema: {type: string, enum: [json, csv], default: json}}
+      description: Without from/to the range is the current month so far.
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        period: {type: string, format: date-time}
+                        invoice_count: {type: integer}
+                        sales_total: {type: integer, format: int64}
+                        returns_total: {type: integer, format: int64}
+                        net_total: {type: integer, format: int64}
+            text/csv: {schema: {type: string}}
+  /reports/profit-loss:
+    get:
+      tags: [reports]
+      summary: Margin over a period (owner only)
+      parameters: [{$ref: "#/components/parameters/from"}, {$ref: "#/components/parameters/to"}]
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sales_gold: {type: integer, format: int64}
+                  returns_gold: {type: integer, format: int64}
+                  wage_income: {type: integer, format: int64, description: Wages on sales minus returns}
+                  profit_income: {type: integer, format: int64, description: Seller profit on sales minus returns}
+                  purchases_total: {type: integer, format: int64}
+                  vat_collected: {type: integer, format: int64}
+                  net_margin: {type: integer, format: int64, description: wage_income + profit_income}
+  /reports/inventory:
+    get:
+      tags: [reports]
+      summary: Stock by karat (owner only)
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  karats:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        karat: {type: integer}
+                        weight_mg: {type: integer, format: int64}
+                        quantity: {type: integer, format: int64}
+                  total_weight_mg: {type: integer, format: int64}
+  /reports/balances:
+    get:
+      tags: [reports]
+      summary: Debtors and creditors (owner only)
+      parameters:
+        - {name: format, in: query, schema: {type: string, enum: [json, csv], default: json}}
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Balances"}}
+            text/csv: {schema: {type: string}}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer, bearerFormat: JWT}
+  parameters:
+    id: {name: id, in: path, required: true, schema: {type: integer, format: int64}}
+    limit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 20}}
+    offset: {name: offset, in: query, schema: {type: integer, minimum: 0, default: 0}}
+    from: {name: from, in: query, description: "Inclusive start date, YYYY-MM-DD (Tehran)", schema: {type: string, format: date}}
+    to: {name: to, in: query, description: "Inclusive end date, YYYY-MM-DD (Tehran)", schema: {type: string, format: date}}
+  responses:
+    Error:
+      description: Error
+      content: {application/json: {schema: {$ref: "#/components/schemas/ErrorBody"}}}
+  schemas:
+    ErrorBody:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: {type: string, example: invalid_input}
+            message: {type: string}
+    Category: {type: string, enum: [jewelry, coin, bar, melted, used]}
+    InvoiceKind: {type: string, enum: [sale, purchase, sale_return]}
+    User:
+      type: object
+      properties:
+        id: {type: integer, format: int64}
+        name: {type: string}
+        username: {type: string}
+        role: {type: string, enum: [owner, cashier]}
+        active: {type: boolean}
+        created_at: {type: string, format: date-time}
+    CustomerInput:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+        mobile: {type: string, example: "09123456789"}
+        national_id: {type: string, description: 10 digits, example: "0012345678"}
+        address: {type: string}
+        notes: {type: string}
+        kind: {type: string, enum: [customer, supplier], default: customer}
+    Customer:
+      allOf:
+        - {$ref: "#/components/schemas/CustomerInput"}
+        - type: object
+          properties:
+            id: {type: integer, format: int64}
+            created_at: {type: string, format: date-time}
+            updated_at: {type: string, format: date-time}
+    CustomerList:
+      type: object
+      properties:
+        data: {type: array, items: {$ref: "#/components/schemas/Customer"}}
+        total: {type: integer}
+        limit: {type: integer}
+        offset: {type: integer}
+    ItemInput:
+      type: object
+      required: [name, category, karat]
+      properties:
+        name: {type: string}
+        category: {$ref: "#/components/schemas/Category"}
+        karat: {type: integer, minimum: 1, maximum: 24}
+        weight_mg: {type: integer, format: int64, description: Default weight of one piece}
+        wage_type: {type: string, enum: [percent, fixed_per_gram], default: percent}
+        wage_value: {type: integer, format: int64, description: "Basis points of the gold amount (percent) or rials per gram (fixed_per_gram)"}
+        code: {type: string, nullable: true, description: Unique barcode}
+    Item:
+      allOf:
+        - {$ref: "#/components/schemas/ItemInput"}
+        - type: object
+          properties:
+            id: {type: integer, format: int64}
+            created_at: {type: string, format: date-time}
+            updated_at: {type: string, format: date-time}
+    ItemList:
+      type: object
+      properties:
+        data: {type: array, items: {$ref: "#/components/schemas/Item"}}
+        total: {type: integer}
+        limit: {type: integer}
+        offset: {type: integer}
+    GoldPrice:
+      type: object
+      properties:
+        id: {type: integer, format: int64}
+        price18_per_gram: {type: integer, format: int64}
+        source: {type: string}
+        created_at: {type: string, format: date-time}
+    PriceView:
+      allOf:
+        - {$ref: "#/components/schemas/GoldPrice"}
+        - type: object
+          properties:
+            karats:
+              type: object
+              description: Price per gram by karat (keys 14, 18, 20, 21, 22, 24)
+              additionalProperties: {type: integer, format: int64}
+    PriceList:
+      type: object
+      properties:
+        data: {type: array, items: {$ref: "#/components/schemas/GoldPrice"}}
+        total: {type: integer}
+        limit: {type: integer}
+        offset: {type: integer}
+    Stock:
+      type: object
+      properties:
+        item_id: {type: integer, format: int64}
+        name: {type: string}
+        category: {$ref: "#/components/schemas/Category"}
+        karat: {type: integer}
+        weight_mg: {type: integer, format: int64}
+        quantity: {type: integer, format: int64}
+    Movement:
+      type: object
+      properties:
+        id: {type: integer, format: int64}
+        item_id: {type: integer, format: int64}
+        direction: {type: string, enum: [in, out]}
+        weight_mg: {type: integer, format: int64}
+        quantity: {type: integer}
+        ref_type: {type: string, enum: [opening, invoice, adjustment]}
+        ref_id: {type: integer, format: int64, nullable: true}
+        note: {type: string}
+        created_at: {type: string, format: date-time}
+    MovementList:
+      type: object
+      properties:
+        data: {type: array, items: {$ref: "#/components/schemas/Movement"}}
+        total: {type: integer}
+        limit: {type: integer}
+        offset: {type: integer}
+    InvoiceLineInput:
+      type: object
+      required: [item_id]
+      properties:
+        item_id: {type: integer, format: int64}
+        quantity: {type: integer, minimum: 1, default: 1}
+        weight_mg: {type: integer, format: int64, description: Total weight of the line; 0 or omitted means item weight x quantity}
+        profit_bps: {type: integer, minimum: 0, maximum: 10000, description: Seller profit, basis points of gold amount (sales and returns only)}
+        unit_price: {type: integer, format: int64, description: Override of rials per gram for the item's karat; 0 or omitted means today's price}
+    InvoiceInput:
+      type: object
+      required: [kind, customer_id, lines]
+      properties:
+        kind: {$ref: "#/components/schemas/InvoiceKind"}
+        customer_id: {type: integer, format: int64}
+        notes: {type: string}
+        lines: {type: array, minItems: 1, maxItems: 100, items: {$ref: "#/components/schemas/InvoiceLineInput"}}
+    InvoiceLine:
+      type: object
+      properties:
+        id: {type: integer, format: int64}
+        item_id: {type: integer, format: int64}
+        quantity: {type: integer}
+        weight_mg: {type: integer, format: int64}
+        karat: {type: integer}
+        unit_price: {type: integer, format: int64}
+        gold_amount: {type: integer, format: int64}
+        wage_amount: {type: integer, format: int64}
+        profit_amount: {type: integer, format: int64}
+        vat_amount: {type: integer, format: int64}
+        total: {type: integer, format: int64}
+    Invoice:
+      type: object
+      properties:
+        id: {type: integer, format: int64}
+        number: {type: integer, format: int64, description: Auto-incrementing invoice number}
+        kind: {$ref: "#/components/schemas/InvoiceKind"}
+        customer_id: {type: integer, format: int64}
+        vat_bps: {type: integer, format: int64}
+        gold_amount: {type: integer, format: int64}
+        wage_amount: {type: integer, format: int64}
+        profit_amount: {type: integer, format: int64}
+        vat_amount: {type: integer, format: int64}
+        total: {type: integer, format: int64}
+        paid_amount: {type: integer, format: int64, description: Sum of payments linked to this invoice}
+        notes: {type: string}
+        created_at: {type: string, format: date-time}
+        lines: {type: array, items: {$ref: "#/components/schemas/InvoiceLine"}}
+    InvoiceList:
+      type: object
+      properties:
+        data: {type: array, items: {$ref: "#/components/schemas/Invoice"}}
+        total: {type: integer}
+        limit: {type: integer}
+        offset: {type: integer}
+    PaymentInput:
+      type: object
+      required: [customer_id, direction, method]
+      properties:
+        customer_id: {type: integer, format: int64}
+        invoice_id: {type: integer, format: int64, nullable: true}
+        direction: {type: string, enum: [receive, pay]}
+        method: {type: string, enum: [cash, card, cheque, gold]}
+        amount: {type: integer, format: int64, description: Rials; required unless method is gold}
+        weight_mg: {type: integer, format: int64, description: Gold payments only}
+        karat: {type: integer, minimum: 1, maximum: 24, description: Gold payments only}
+        paid_at: {type: string, format: date-time, description: Defaults to now}
+        notes: {type: string}
+    Payment:
+      type: object
+      properties:
+        id: {type: integer, format: int64}
+        customer_id: {type: integer, format: int64}
+        invoice_id: {type: integer, format: int64, nullable: true}
+        direction: {type: string, enum: [receive, pay]}
+        method: {type: string, enum: [cash, card, cheque, gold]}
+        amount: {type: integer, format: int64, description: Rial value}
+        weight_mg: {type: integer, format: int64, nullable: true}
+        karat: {type: integer, nullable: true}
+        paid_at: {type: string, format: date-time}
+        notes: {type: string}
+        created_at: {type: string, format: date-time}
+    PaymentList:
+      type: object
+      properties:
+        data: {type: array, items: {$ref: "#/components/schemas/Payment"}}
+        total: {type: integer}
+        limit: {type: integer}
+        offset: {type: integer}
+    Ledger:
+      type: object
+      properties:
+        customer_id: {type: integer, format: int64}
+        balance_rial: {type: integer, format: int64}
+        balance_gold_mg: {type: integer, format: int64, nullable: true}
+        entries:
+          type: array
+          items:
+            type: object
+            properties:
+              date: {type: string, format: date-time}
+              type: {type: string, enum: [sale, purchase, sale_return, receive, pay]}
+              ref_id: {type: integer, format: int64, description: Invoice or payment id}
+              description: {type: string}
+              amount: {type: integer, format: int64, description: "Signed: positive raises what the customer owes"}
+              balance: {type: integer, format: int64, description: Running balance after this entry}
+    Balances:
+      type: object
+      properties:
+        total_debt: {type: integer, format: int64, description: Sum of what customers owe the shop}
+        total_credit: {type: integer, format: int64, description: Sum of what the shop owes}
+        debtors: {type: array, items: {$ref: "#/components/schemas/CustomerBalance"}}
+        creditors: {type: array, items: {$ref: "#/components/schemas/CustomerBalance"}}
+    CustomerBalance:
+      type: object
+      properties:
+        customer_id: {type: integer, format: int64}
+        name: {type: string}
+        mobile: {type: string}
+        balance_rial: {type: integer, format: int64}
