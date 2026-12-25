@@ -1,0 +1,134 @@
+import { describe, expect, it } from 'vitest';
+import {
+  calcInvoiceLine,
+  formatBpsToPercent,
+  formatMgToGrams,
+  goldValue,
+  karatPrice,
+  ledgerSign,
+  mulDiv,
+  parseGramsToMg,
+  parsePercentToBps,
+} from './calc';
+import {
+  gregorianToJalali,
+  isJalaliLeapYear,
+  jalaliMonthLength,
+  jalaliToGregorian,
+  jalaliWeekdayIndex,
+  isoToJalaliDisplay,
+} from './jalali';
+import {
+  validateCustomerForm,
+  validateItemForm,
+  validatePaymentForm,
+  validateUserForm,
+} from './validators';
+
+describe('calc (mirrors backend/internal/model/calc_test.go)', () => {
+  it('mulDiv rounds half up and handles large products without overflow', () => {
+    expect(mulDiv(10, 3, 4)).toBe(8);
+    expect(mulDiv(7, 1, 2)).toBe(4);
+    expect(mulDiv(0, 5, 3)).toBe(0);
+    // Product exceeds int64 max when unscaled, matches Go big.Int vector
+    expect(mulDiv(5_000_000_000, 5_000_000_000, 1000)).toBe(25_000_000_000_000_000);
+  });
+
+  it('karatPrice derives karats accurately', () => {
+    expect(karatPrice(18_000_000, 24)).toBe(24_000_000);
+    expect(karatPrice(18_000_000, 18)).toBe(18_000_000);
+    expect(karatPrice(18_000_000, 21)).toBe(21_000_000);
+  });
+
+  it('goldValue computes milligrams * rials/gram accurately', () => {
+    expect(goldValue(10_000, 18_000_000)).toBe(180_000_000);
+    expect(goldValue(2_500, 18_000_000)).toBe(45_000_000);
+  });
+
+  it('calcInvoiceLine matches percent wage vector', () => {
+    const item = { id: 1, karat: 18, wage_type: 'percent', wage_value: 700 };
+    const l = calcInvoiceLine('sale', item, 10_000, 18_000_000, 500, 1000);
+    expect(l.gold_amount).toBe(180_000_000);
+    expect(l.wage_amount).toBe(12_600_000);
+    expect(l.profit_amount).toBe(9_000_000);
+    expect(l.vat_amount).toBe(2_160_000);
+    expect(l.total).toBe(180_000_000 + 12_600_000 + 9_000_000 + 2_160_000);
+  });
+
+  it('calcInvoiceLine matches fixed per gram wage vector', () => {
+    const item = { id: 2, karat: 18, wage_type: 'fixed_per_gram', wage_value: 500_000 };
+    const l = calcInvoiceLine('sale', item, 2_500, 18_000_000, 0, 1000);
+    expect(l.wage_amount).toBe(1_250_000);
+    expect(l.vat_amount).toBe(125_000);
+  });
+
+  it('calcInvoiceLine prices purchases at gold value only', () => {
+    const item = { id: 3, karat: 18, wage_type: 'percent', wage_value: 700 };
+    const l = calcInvoiceLine('purchase', item, 10_000, 18_000_000, 500, 1000);
+    expect(l.wage_amount).toBe(0);
+    expect(l.profit_amount).toBe(0);
+    expect(l.vat_amount).toBe(0);
+    expect(l.total).toBe(l.gold_amount);
+  });
+
+  it('ledgerSign matches backend signs', () => {
+    expect(ledgerSign('sale')).toBe(1);
+    expect(ledgerSign('pay')).toBe(1);
+    expect(ledgerSign('purchase')).toBe(-1);
+    expect(ledgerSign('sale_return')).toBe(-1);
+    expect(ledgerSign('receive')).toBe(-1);
+  });
+
+  it('parses and formats grams and basis points without floats', () => {
+    expect(parseGramsToMg('4.25')).toBe(4250);
+    expect(parseGramsToMg('0.005')).toBe(5);
+    expect(parseGramsToMg('12')).toBe(12000);
+    expect(parseGramsToMg('1.2345')).toBeNull();
+    expect(formatMgToGrams(4250)).toBe('4.25');
+    expect(formatMgToGrams(1000)).toBe('1');
+    expect(parsePercentToBps('7.5')).toBe(750);
+    expect(parsePercentToBps('100')).toBe(10000);
+    expect(parsePercentToBps('101')).toBeNull();
+    expect(formatBpsToPercent(750)).toBe('7.5');
+    expect(formatBpsToPercent(1000)).toBe('10');
+  });
+});
+
+describe('jalali calendar helpers', () => {
+  it('converts known Gregorian <-> Jalali dates accurately', () => {
+    expect(gregorianToJalali(2026, 3, 21)).toEqual({ jy: 1405, jm: 1, jd: 1 });
+    expect(jalaliToGregorian(1405, 1, 1)).toEqual({ gy: 2026, gm: 3, gd: 21 });
+    expect(isoToJalaliDisplay('2026-12-24')).toBe('1405/10/03');
+  });
+
+  it('handles leap year 1403 correctly', () => {
+    expect(isJalaliLeapYear(1403)).toBe(true);
+    expect(jalaliMonthLength(1403, 12)).toBe(30);
+    expect(isJalaliLeapYear(1404)).toBe(false);
+    expect(jalaliMonthLength(1404, 12)).toBe(29);
+  });
+
+  it('computes Saturday-first weekday index', () => {
+    // 2026-03-21 is Saturday -> index 0
+    expect(jalaliWeekdayIndex(1405, 1, 1)).toBe(0);
+    // 2026-12-24 is Thursday -> index 5
+    expect(jalaliWeekdayIndex(1405, 10, 3)).toBe(5);
+  });
+});
+
+describe('validators', () => {
+  it('validates customer mobile and national_id rules', () => {
+    expect(Object.keys(validateCustomerForm({ name: 'علی', mobile: '09123456789', national_id: '0012345678', kind: 'customer' }))).toHaveLength(0);
+    expect(validateCustomerForm({ name: '', mobile: '123', national_id: '99', kind: 'customer' })).toHaveProperty('name');
+    expect(validateCustomerForm({ name: 'علی', mobile: '123', national_id: '99', kind: 'customer' })).toHaveProperty('mobile');
+    expect(validateCustomerForm({ name: 'علی', mobile: '', national_id: '99', kind: 'customer' })).toHaveProperty('national_id');
+  });
+
+  it('validates item, user, and payment forms', () => {
+    expect(Object.keys(validateItemForm({ name: 'انگشتر', category: 'jewelry', karat: '18', weight_grams: '3.2', wage_type: 'percent', wage_input: '7' }))).toHaveLength(0);
+    expect(validateUserForm({ name: 'a', username: 'ab', password: '123', role: 'cashier' })).toHaveProperty('username');
+    expect(validateUserForm({ name: 'a', username: 'ab', password: '123', role: 'cashier' })).toHaveProperty('password');
+    expect(Object.keys(validatePaymentForm({ customer_id: '1', method: 'gold', weight_grams: '2.5', karat: '18' }))).toHaveLength(0);
+    expect(validatePaymentForm({ customer_id: '1', method: 'cash', amount: '0' })).toHaveProperty('amount');
+  });
+});
