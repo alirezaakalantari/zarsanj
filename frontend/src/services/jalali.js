@@ -190,12 +190,14 @@ export function todayTehranISO(now = new Date()) {
 }
 
 /**
- * Returns the Gregorian YYYY-MM-DD range for the current Tehran Gregorian month (matching backend default).
+ * Returns the Gregorian YYYY-MM-DD range for the current Jalali month so far (Tehran time).
  */
 export function currentTehranMonthRange(now = new Date()) {
   const { gy, gm, gd } = todayTehranDateParts(now);
+  const { jy, jm } = gregorianToJalali(gy, gm, gd);
+  const first = jalaliToGregorian(jy, jm, 1);
   return {
-    from: formatISODate(gy, gm, 1),
+    from: formatISODate(first.gy, first.gm, first.gd),
     to: formatISODate(gy, gm, gd),
   };
 }
@@ -208,6 +210,25 @@ export function isoToJalaliDisplay(iso) {
   if (!parsed) return '';
   const { jy, jm, jd } = gregorianToJalali(parsed.gy, parsed.gm, parsed.gd);
   return formatJalaliString(jy, jm, jd);
+}
+
+/**
+ * Merges daily sales rows into Jalali months; the API can only group by Gregorian month.
+ */
+export function groupSalesByJalaliMonth(rows) {
+  const months = new Map();
+  for (const row of rows) {
+    const { gy, gm, gd } = todayTehranDateParts(new Date(row.period));
+    const { jy, jm } = gregorianToJalali(gy, gm, gd);
+    const first = jalaliToGregorian(jy, jm, 1);
+    const period = `${formatISODate(first.gy, first.gm, first.gd)}T00:00:00+03:30`;
+    const sum = months.get(period) || { period };
+    for (const key of ['invoice_count', 'sales_total', 'returns_total', 'net_total']) {
+      sum[key] = (sum[key] || 0) + row[key];
+    }
+    months.set(period, sum);
+  }
+  return [...months.values()];
 }
 
 /**

@@ -134,10 +134,15 @@ textarea {
 }
 
 /* Keep Latin numbers, minus signs, phone numbers, codes, and dates intact in RTL */
-.num,
 .ltr {
   direction: ltr;
   unicode-bidi: isolate;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Direction from the first letter: plain numbers stay LTR, "123 ریال" reads RTL. */
+.num {
+  unicode-bidi: plaintext;
   font-variant-numeric: tabular-nums;
 }
 
@@ -465,8 +470,8 @@ textarea {
   gap: 20px;
 }
 
-.mobile-menu-btn,
-.sidebar-close-btn {
+.btn.mobile-menu-btn,
+.btn.sidebar-close-btn {
   display: none;
 }
 
@@ -1562,13 +1567,13 @@ textarea {
     z-index: 35;
   }
 
-  .mobile-menu-btn,
-  .sidebar-close-btn {
+  .btn.mobile-menu-btn,
+  .btn.sidebar-close-btn {
     display: inline-flex;
   }
 
   .split-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -1603,7 +1608,7 @@ textarea {
   .form-grid,
   .form-grid.cols-3,
   .detail-meta-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .form-grid .col-span-2 {

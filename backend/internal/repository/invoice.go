@@ -74,6 +74,16 @@ func (r *InvoiceRepository) Get(ctx context.Context, id int64) (model.Invoice, e
 	return v, rows.Err()
 }
 
+// Returnable is what a customer bought of an item minus what they already returned.
+func (r *InvoiceRepository) Returnable(ctx context.Context, customerID, itemID int64) (weightMg, qty int64, err error) {
+	err = r.db.QueryRow(ctx,
+		`SELECT COALESCE(SUM(CASE v.kind WHEN 'sale' THEN l.weight_mg ELSE -l.weight_mg END), 0),
+		        COALESCE(SUM(CASE v.kind WHEN 'sale' THEN l.quantity ELSE -l.quantity END), 0)
+		 FROM invoice_lines l JOIN invoices v ON v.id = l.invoice_id
+		 WHERE v.customer_id = $1 AND l.item_id = $2 AND v.kind IN ('sale', 'sale_return')`, customerID, itemID).Scan(&weightMg, &qty)
+	return
+}
+
 // InvoiceFilter: zero values mean "any". To is exclusive.
 type InvoiceFilter struct {
 	CustomerID int64

@@ -10,6 +10,7 @@ import {
   formatRial,
   formatWeight,
   localizeErrorMessage,
+  PAYMENT_METHOD_LABELS,
 } from '../services/format';
 
 export function CustomerDetailPage() {
@@ -58,7 +59,11 @@ export function CustomerDetailPage() {
     {
       key: 'description',
       label: 'شرح',
-      render: (row) => row.description || '—',
+      // The API sends "invoice <number>" for invoices and the method code for payments.
+      render: (row) =>
+        PAYMENT_METHOD_LABELS[row.description] ||
+        row.description.replace(/^invoice /, 'فاکتور شماره ') ||
+        '—',
     },
     {
       key: 'amount',

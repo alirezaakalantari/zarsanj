@@ -1,6 +1,9 @@
 import { useEffect } from 'react';
 import { X } from 'lucide-react';
 
+// Dialogs can stack, so the page scroll lock is released only when the last one closes.
+let openModals = 0;
+
 export function Modal({ open, onClose, title, size = '', children, footer = null }) {
   useEffect(() => {
     if (!open) return undefined;
@@ -8,13 +11,18 @@ export function Modal({ open, onClose, title, size = '', children, footer = null
       if (e.key === 'Escape') onClose?.();
     };
     document.addEventListener('keydown', handleKey);
-    const prevOverflow = document.body.style.overflow;
+    return () => document.removeEventListener('keydown', handleKey);
+  }, [open, onClose]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    openModals += 1;
     document.body.style.overflow = 'hidden';
     return () => {
-      document.removeEventListener('keydown', handleKey);
-      document.body.style.overflow = prevOverflow;
+      openModals -= 1;
+      if (openModals === 0) document.body.style.overflow = '';
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 

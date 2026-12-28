@@ -4,15 +4,27 @@ import { listCustomers } from '../services/customerService';
 import { listItems } from '../services/itemService';
 import { queryKeys } from '../services/queryKeys';
 
+// The API caps a page at 200, and dropdowns need every entry.
+async function listAll(list) {
+  const first = await list({ limit: 200, offset: 0 });
+  const data = [...first.data];
+  while (data.length < first.total) {
+    const next = await list({ limit: 200, offset: data.length });
+    if (!next.data.length) break;
+    data.push(...next.data);
+  }
+  return { ...first, data };
+}
+
 /**
  * Provides cached ID -> entity lookup maps for list endpoints that only return
  * customer_id / item_id (e.g. invoices, payments, movements, invoice lines).
- * Gracefully falls back to "#id" if a shop grows beyond the first 200 entries.
+ * Falls back to "#id" for entries that are not loaded.
  */
 export function useCustomerLookup(enabled = true) {
   const query = useQuery({
     queryKey: queryKeys.customers.lookup,
-    queryFn: () => listCustomers({ limit: 200, offset: 0 }),
+    queryFn: () => listAll(listCustomers),
     staleTime: 60_000,
     enabled,
   });
@@ -42,7 +54,7 @@ export function useCustomerLookup(enabled = true) {
 export function useItemLookup(enabled = true) {
   const query = useQuery({
     queryKey: queryKeys.items.lookup,
-    queryFn: () => listItems({ limit: 200, offset: 0 }),
+    queryFn: () => listAll(listItems),
     staleTime: 60_000,
     enabled,
   });

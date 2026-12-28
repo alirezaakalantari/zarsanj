@@ -301,12 +301,13 @@ paths:
         `wage` = item wage (percent of gold, or rials per gram); `profit = gold * profit_bps / 10000`;
         `vat = (wage + profit) * vat_bps / 10000`. Purchases are priced at gold value only.
         Stock: sale takes out, purchase and sale_return put in.
+        A sale_return cannot exceed what the customer bought of the item minus earlier returns.
       requestBody:
         required: true
         content: {application/json: {schema: {$ref: "#/components/schemas/InvoiceInput"}}}
       responses:
         "201": {description: created, content: {application/json: {schema: {$ref: "#/components/schemas/Invoice"}}}}
-        "400": {description: "Bad input, no price recorded, or not enough stock", content: {application/json: {schema: {$ref: "#/components/schemas/ErrorBody"}}}}
+        "400": {description: "Bad input, no price recorded, not enough stock, or a return larger than the sale", content: {application/json: {schema: {$ref: "#/components/schemas/ErrorBody"}}}}
   /invoices/{id}:
     parameters: [{$ref: "#/components/parameters/id"}]
     get:

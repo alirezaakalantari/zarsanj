@@ -16,7 +16,9 @@ export function formatRial(value, { showUnit = true, signed = false } = {}) {
   let sign = '';
   if (num < 0) sign = '-';
   else if (signed && num > 0) sign = '+';
-  const result = `${sign}${absFormatted}`;
+  // An LTR isolate (U+2066..U+2069) keeps +/- left of the digits without deciding the
+  // direction of the whole "amount + unit" string (a plain LRM would).
+  const result = sign ? `\u2066${sign}${absFormatted}\u2069` : absFormatted;
   return showUnit ? `${result} ریال` : result;
 }
 
@@ -112,6 +114,7 @@ export const LEDGER_TYPE_LABELS = {
  */
 const ERROR_PATTERNS = [
   [/not enough stock for item (\d+) \((.+)\)/i, (_, id, name) => `موجودی کالای «${name}» (کد ${id}) کافی نیست.`],
+  [/return exceeds what this customer bought of item (\d+) \((.+)\)/i, (_, id, name) => `مقدار برگشتی «${name}» (کد ${id}) از خرید این مشتری بیشتر است.`],
   [/payment exceeds the unpaid amount of the invoice \((\d+)\)/i, (_, rem) => `مبلغ پرداخت از مانده فاکتور (${formatRial(rem)}) بیشتر است.`],
   [/gold price \(record one first\) not found/i, () => 'هنوز قیمت روز طلا ثبت نشده است. ابتدا قیمت 18 عیار را ثبت کنید.'],
   [/opening stock was already recorded for this item/i, () => 'موجودی اول دوره قبلاً برای این کالا ثبت شده است.'],
@@ -125,8 +128,9 @@ const ERROR_PATTERNS = [
   [/a sale_return invoice is settled with direction pay/i, () => 'تسویه برگشت از فروش باید با نوع «پرداخت» ثبت شود.'],
   [/'to' must not be before 'from'/i, () => 'تاریخ پایان نمی‌تواند قبل از تاریخ شروع باشد.'],
   [/date range is too large/i, () => 'بازه زمانی انتخاب‌شده بیش از حد طولانی است (حداکثر 5 سال).'],
-  [/unauthorized/i, () => 'نام کاربری یا رمز عبور نادرست است یا نشست شما منقضی شده است.'],
-  [/forbidden/i, () => 'شما مجوز دسترسی به این بخش را ندارید.'],
+  [/unauthorized|invalid or missing credentials/i, () => 'نام کاربری یا رمز عبور نادرست است یا نشست شما منقضی شده است.'],
+  [/forbidden|do not have permission/i, () => 'شما مجوز دسترسی به این بخش را ندارید.'],
+  [/^not found$/i, () => 'مورد درخواستی یافت نشد.'],
   [/conflict/i, () => 'این عملیات به دلیل وجود سوابق مرتبط یا مقدار تکراری قابل انجام نیست.'],
 ];
 

@@ -14,7 +14,13 @@ import { useCustomerLookup } from '../hooks/useLookups';
 import { useCreatePayment, usePaymentsList } from '../hooks/usePayments';
 import { useLatestPrice } from '../hooks/usePrices';
 import { useToast } from '../hooks/useToast';
-import { goldValue, karatPrice, parseGramsToMg, parseIntegerInput } from '../services/calc';
+import {
+  goldValue,
+  karatPrice,
+  normalizeDigits,
+  parseGramsToMg,
+  parseIntegerInput,
+} from '../services/calc';
 import {
   formatJalaliDateTime,
   formatRial,
@@ -23,7 +29,7 @@ import {
   PAYMENT_DIRECTION_LABELS,
   PAYMENT_METHOD_LABELS,
 } from '../services/format';
-import { isoDateToTehranRFC3339 } from '../services/jalali';
+import { isoDateToTehranRFC3339, todayTehranISO } from '../services/jalali';
 import { validatePaymentForm } from '../services/validators';
 
 const LIMIT = 20;
@@ -114,7 +120,8 @@ export function PaymentsPage() {
       method: form.method,
       notes: form.notes.trim(),
     };
-    if (form.paid_date) {
+    // "Today" is left to the server: a fixed noon would sort before the morning's invoices.
+    if (form.paid_date && form.paid_date !== todayTehranISO()) {
       payload.paid_at = isoDateToTehranRFC3339(form.paid_date);
     }
     if (form.method === 'gold') {
@@ -249,7 +256,7 @@ export function PaymentsPage() {
                 placeholder="مثال: 12"
                 value={invoiceFilter}
                 onChange={(e) => {
-                  setInvoiceFilter(e.target.value);
+                  setInvoiceFilter(normalizeDigits(e.target.value).trim());
                   setOffset(0);
                 }}
               />

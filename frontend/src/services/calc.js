@@ -93,11 +93,27 @@ export function ledgerSign(kind) {
 }
 
 /**
+ * Persian/Arabic keyboard digits and separators -> ASCII.
+ */
+export function normalizeDigits(input) {
+  return String(input ?? '')
+    .replace(/[۰-۹٠-٩]/g, (d) => String(d.charCodeAt(0) & 0xf))
+    .replace(/٫/g, '.')
+    .replace(/٬/g, ',');
+}
+
+// Commas are dropped only as thousands separators: "1,5" must fail, not become 15.
+function cleanNumber(input) {
+  const s = normalizeDigits(input).trim();
+  return /^\d{1,3}(,\d{3})+(\.\d*)?$/.test(s) ? s.replace(/,/g, '') : s;
+}
+
+/**
  * Parses a decimal gram string (up to 3 fractional digits) into integer milligrams without floats.
  * Returns null if invalid.
  */
 export function parseGramsToMg(input) {
-  const cleaned = String(input ?? '').trim().replace(/,/g, '');
+  const cleaned = cleanNumber(input);
   if (!cleaned) return 0;
   if (!/^\d+(\.\d{1,3})?$/.test(cleaned)) return null;
   const [whole, frac = ''] = cleaned.split('.');
@@ -125,7 +141,7 @@ export function formatMgToGrams(mg) {
  * Returns null if invalid.
  */
 export function parsePercentToBps(input) {
-  const cleaned = String(input ?? '').trim().replace(/,/g, '');
+  const cleaned = cleanNumber(input);
   if (!cleaned) return 0;
   if (!/^\d+(\.\d{1,2})?$/.test(cleaned)) return null;
   const [whole, frac = ''] = cleaned.split('.');
@@ -152,7 +168,7 @@ export function formatBpsToPercent(bps) {
  * Parses an integer string (ignoring commas/spaces). Returns null if invalid.
  */
 export function parseIntegerInput(input) {
-  const cleaned = String(input ?? '').trim().replace(/[,\s]/g, '');
+  const cleaned = cleanNumber(normalizeDigits(input).replace(/\s/g, ''));
   if (!cleaned) return 0;
   if (!/^\d+$/.test(cleaned)) return null;
   const val = Number(cleaned);

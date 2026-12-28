@@ -140,7 +140,11 @@ export async function downloadCsv(path, params = {}, fallbackFilename = 'export.
     response.headers?.['content-disposition'],
     fallbackFilename
   );
-  const blobUrl = window.URL.createObjectURL(response.data);
+  saveBlob(response.data, filename);
+}
+
+export function saveBlob(blob, filename) {
+  const blobUrl = window.URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = blobUrl;
   link.download = filename;

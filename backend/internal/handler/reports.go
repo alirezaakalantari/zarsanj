@@ -4,6 +4,7 @@ import (
 	"encoding/csv"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/alirezaakalantari/zarsanj/backend/internal/service"
@@ -34,6 +35,14 @@ func writeCSV(w http.ResponseWriter, name string, rows [][]string) {
 	_, _ = w.Write([]byte("\xef\xbb\xbf"))
 	cw := csv.NewWriter(w)
 	_ = cw.WriteAll(rows)
+}
+
+// csvText stops Excel from running user-entered text as a formula.
+func csvText(s string) string {
+	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
+		return "'" + s
+	}
+	return s
 }
 
 func i64(n int64) string { return strconv.FormatInt(n, 10) }
@@ -90,7 +99,7 @@ func (a *API) balancesReport(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("format") == "csv" {
 		out := [][]string{{"customer_id", "name", "mobile", "balance_rial"}}
 		for _, b := range append(t.Debtors, t.Creditors...) {
-			out = append(out, []string{i64(b.CustomerID), b.Name, b.Mobile, i64(b.BalanceRial)})
+			out = append(out, []string{i64(b.CustomerID), csvText(b.Name), csvText(b.Mobile), i64(b.BalanceRial)})
 		}
 		writeCSV(w, "balances", out)
 		return
