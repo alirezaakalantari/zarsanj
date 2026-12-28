@@ -22,7 +22,7 @@ zarsanj/
 │       ├── model/            # مدل‌ها و محاسبات مالی
 │       └── platform/postgres/  # pool و migration ها (goose)
 ├── docker-compose.yml        # PostgreSQL (و اختیاری خود بک‌اند)
-├── .github/workflows/ci.yml  # gofmt, vet, test, build
+├── .github/workflows/ci.yml  # بک‌اند، فرانت و تست سرتاسری
 ├── .env.example
 └── frontend/                 # فرانت
 ```
