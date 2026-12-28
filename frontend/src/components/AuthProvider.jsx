@@ -59,8 +59,9 @@ export function AuthProvider({ children }) {
       .then((me) => {
         if (active) setUser(me);
       })
-      .catch(() => {
-        if (active) {
+      .catch((err) => {
+        // Keep the token on network/server errors, so a reload restores the session.
+        if (active && err?.status === 401) {
           clearStoredToken();
           setToken('');
           setUser(null);

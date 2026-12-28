@@ -11,7 +11,9 @@ import {
   parsePercentToBps,
 } from './calc';
 import {
+  currentTehranMonthRange,
   gregorianToJalali,
+  groupSalesByJalaliMonth,
   isJalaliLeapYear,
   jalaliMonthLength,
   jalaliToGregorian,
@@ -130,5 +132,21 @@ describe('validators', () => {
     expect(validateUserForm({ name: 'a', username: 'ab', password: '123', role: 'cashier' })).toHaveProperty('password');
     expect(Object.keys(validatePaymentForm({ customer_id: '1', method: 'gold', weight_grams: '2.5', karat: '18' }))).toHaveLength(0);
     expect(validatePaymentForm({ customer_id: '1', method: 'cash', amount: '0' })).toHaveProperty('amount');
+  });
+});
+
+describe('Jalali months in reports', () => {
+  it('starts the current month on its first Jalali day', () => {
+    // 1405/10/07
+    expect(currentTehranMonthRange(new Date('2026-12-28T12:00:00Z'))).toEqual({ from: '2026-12-22', to: '2026-12-28' });
+  });
+
+  it('splits one Gregorian month into two Jalali months', () => {
+    const day = (period, n) => ({ period, invoice_count: 1, sales_total: n, returns_total: 1, net_total: n - 1 });
+    const rows = [day('2026-12-20T20:30:00Z', 10), day('2026-12-21T20:30:00Z', 20), day('2026-12-27T20:30:00Z', 30)];
+    expect(groupSalesByJalaliMonth(rows)).toEqual([
+      { period: '2026-11-22T00:00:00+03:30', invoice_count: 1, sales_total: 10, returns_total: 1, net_total: 9 },
+      { period: '2026-12-22T00:00:00+03:30', invoice_count: 2, sales_total: 50, returns_total: 2, net_total: 48 },
+    ]);
   });
 });

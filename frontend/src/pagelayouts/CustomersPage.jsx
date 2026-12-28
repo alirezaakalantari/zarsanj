@@ -17,6 +17,7 @@ import {
 } from '../hooks/useCustomers';
 import { useDebounce } from '../hooks/useDebounce';
 import { useToast } from '../hooks/useToast';
+import { normalizeDigits } from '../services/calc';
 import { localizeErrorMessage } from '../services/format';
 import { validateCustomerForm } from '../services/validators';
 
@@ -313,7 +314,7 @@ export function CustomersPage() {
                 type="tel"
                 className={`input ltr${formErrors.mobile ? ' has-error' : ''}`}
                 value={form.mobile}
-                onChange={(e) => setForm((f) => ({ ...f, mobile: e.target.value }))}
+                onChange={(e) => setForm((f) => ({ ...f, mobile: normalizeDigits(e.target.value) }))}
               />
             </Field>
             <Field label="کد ملی" htmlFor="cust-nid" error={formErrors.national_id} hint="10 رقم">
@@ -324,7 +325,7 @@ export function CustomersPage() {
                 maxLength={10}
                 className={`input ltr${formErrors.national_id ? ' has-error' : ''}`}
                 value={form.national_id}
-                onChange={(e) => setForm((f) => ({ ...f, national_id: e.target.value }))}
+                onChange={(e) => setForm((f) => ({ ...f, national_id: normalizeDigits(e.target.value) }))}
               />
             </Field>
             <Field label="آدرس" htmlFor="cust-address" className="col-span-2">

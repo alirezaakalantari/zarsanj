@@ -35,7 +35,7 @@ func (s *InvoiceService) List(ctx context.Context, f repository.InvoiceFilter, p
 	return s.repo.List(ctx, f, p)
 }
 
-// Create prices every line, checks stock for sales, then stores the invoice and its
+// Create prices every line, checks stock for sales and past sales for returns, then stores the invoice and its
 // stock movements in one transaction, so a failure leaves nothing half-written.
 func (s *InvoiceService) Create(ctx context.Context, in model.InvoiceInput, userID int64) (model.Invoice, error) {
 	if !oneOf(in.Kind, model.InvoiceSale, model.InvoicePurchase, model.InvoiceSaleReturn) {
@@ -147,6 +147,18 @@ func (s *InvoiceService) Create(ctx context.Context, in model.InvoiceInput, user
 				}
 				if w < outW[id] || q < outQ[id] {
 					return model.Invalid(fmt.Sprintf("not enough stock for item %d (%s)", id, byID[id].Name))
+				}
+			}
+		}
+
+		if in.Kind == model.InvoiceSaleReturn {
+			for _, id := range ids {
+				w, q, err := invoices.Returnable(ctx, in.CustomerID, id)
+				if err != nil {
+					return err
+				}
+				if w < outW[id] || q < outQ[id] {
+					return model.Invalid(fmt.Sprintf("return exceeds what this customer bought of item %d (%s)", id, byID[id].Name))
 				}
 			}
 		}

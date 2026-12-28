@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alirezaakalantari/zarsanj/backend/internal/platform/postgres"
 	"github.com/alirezaakalantari/zarsanj/backend/internal/repository"
@@ -231,6 +232,16 @@ func TestTradeFlow(t *testing.T) {
 		t.Fatalf("stock after return = %v", stock)
 	}
 
+	// Only what this customer bought, minus earlier returns (8 g / 1 piece left), can come back.
+	giveBack := func(cust, weight int64, qty int) map[string]any {
+		return map[string]any{"kind": "sale_return", "customer_id": cust,
+			"lines": []map[string]any{{"item_id": itemID, "quantity": qty, "weight_mg": weight}}}
+	}
+	e.want(400, "POST", "/invoices", cashier, giveBack(custID, 8_001, 1))
+	e.want(400, "POST", "/invoices", cashier, giveBack(custID, 1_000, 2))
+	stranger := e.want(201, "POST", "/customers", cashier, map[string]string{"name": "=1+1"})
+	e.want(400, "POST", "/invoices", cashier, giveBack(num(stranger, "id"), 1_000, 1))
+
 	// Ledger: 1,132,000,000 - 500,000,000 - gold payment - 226,400,000.
 	led := e.want(200, "GET", "/customers/"+strconv.FormatInt(custID, 10)+"/ledger", cashier, nil)
 	wantBal := 1_132_000_000 - 500_000_000 - num(g, "amount") - 226_400_000
@@ -266,11 +277,14 @@ func TestTradeFlow(t *testing.T) {
 	}
 	e.want(400, "GET", "/reports/sales?from=2026-13-40", owner, nil)
 
+	// A name that looks like a formula must reach Excel as text.
+	e.want(201, "POST", "/payments", cashier, map[string]any{"customer_id": num(stranger, "id"), "direction": "receive", "method": "cash", "amount": 5})
 	req := httptest.NewRequest("GET", "/reports/balances?format=csv", nil)
 	req.Header.Set("Authorization", "Bearer "+owner)
 	rec := httptest.NewRecorder()
 	e.h.ServeHTTP(rec, req)
-	if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/csv") || !strings.Contains(rec.Body.String(), "customer_id,name") {
+	if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/csv") || !strings.Contains(rec.Body.String(), "customer_id,name") ||
+		!strings.Contains(rec.Body.String(), ",'=1+1,,-5") {
 		t.Fatalf("csv: %d %q %s", rec.Code, rec.Header().Get("Content-Type"), rec.Body)
 	}
 }
@@ -285,5 +299,34 @@ func TestInvoiceNeedsPrice(t *testing.T) {
 	body["lines"] = []map[string]any{{"item_id": num(item, "id"), "weight_mg": 1000, "unit_price": 130_000_000}}
 	if inv := e.want(201, "POST", "/invoices", owner, body); num(inv, "total") != 130_000_000 {
 		t.Fatalf("purchase with explicit price = %v", inv)
+	}
+}
+
+// A sale just after midnight in Tehran is still the previous day in UTC (the
+// database default); reports must group it by the Tehran day.
+func TestSalesReportGroupsByTehranDay(t *testing.T) {
+	e := newEnv(t)
+	owner := e.login("owner", "owner-pass-1")
+	cust := e.want(201, "POST", "/customers", owner, map[string]any{"name": "c"})
+	pool, err := postgres.Connect(context.Background(), os.Getenv("TEST_DB_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(context.Background(),
+		`INSERT INTO invoices (kind, customer_id, vat_bps, gold_amount, wage_amount, profit_amount, vat_amount, total, created_at)
+		 VALUES ('sale', $1, 0, 100, 0, 0, 0, 100, '2026-12-01 00:30:00+03:30')`, num(cust, "id")); err != nil {
+		t.Fatal(err)
+	}
+	for _, group := range []string{"day", "month"} {
+		out := e.want(200, "GET", "/reports/sales?from=2026-12-01&to=2026-12-01&group="+group, owner, nil)
+		row := out["data"].([]any)[0].(map[string]any)
+		period, err := time.Parse(time.RFC3339, row["period"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := period.In(service.Tehran).Format("2006-01-02 15:04"); got != "2026-12-01 00:00" {
+			t.Fatalf("%s period = %s, want 2026-12-01 00:00 Tehran", group, got)
+		}
 	}
 }

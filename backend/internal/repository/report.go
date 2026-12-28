@@ -26,7 +26,7 @@ func (r *ReportRepository) Sales(ctx context.Context, from, to time.Time, group 
 		unit = "month"
 	}
 	rows, err := r.db.Query(ctx,
-		`SELECT date_trunc($3, created_at) AS period, count(*),
+		`SELECT date_trunc($3, created_at, 'Asia/Tehran') AS period, count(*),
 		        COALESCE(SUM(total) FILTER (WHERE kind = 'sale'), 0),
 		        COALESCE(SUM(total) FILTER (WHERE kind = 'sale_return'), 0)
 		 FROM invoices WHERE kind IN ('sale', 'sale_return') AND created_at >= $1 AND created_at < $2

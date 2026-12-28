@@ -1,7 +1,13 @@
+import { useEffect } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { formatNumber } from '../services/format';
 
 export function Pagination({ total = 0, limit = 20, offset = 0, onChange, disabled = false }) {
+  // Deleting the last row of a page leaves offset past the end; step back to the last page.
+  useEffect(() => {
+    if (total > 0 && offset >= total) onChange(Math.floor((total - 1) / limit) * limit);
+  }, [total, limit, offset, onChange]);
+
   if (total <= 0) return null;
 
   const start = offset + 1;
