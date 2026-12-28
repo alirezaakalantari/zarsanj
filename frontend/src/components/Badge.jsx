@@ -1,5 +1,6 @@
 import {
   CATEGORY_LABELS,
+  CHEQUE_STATUS_LABELS,
   CUSTOMER_KIND_LABELS,
   INVOICE_KIND_LABELS,
   LEDGER_TYPE_LABELS,
@@ -32,6 +33,11 @@ export function PaymentMethodBadge({ method }) {
       {PAYMENT_METHOD_LABELS[method] || method}
     </Badge>
   );
+}
+
+export function ChequeStatusBadge({ status }) {
+  const variant = status === 'cleared' ? 'success' : status === 'bounced' ? 'danger' : 'warning';
+  return <Badge variant={variant}>{CHEQUE_STATUS_LABELS[status] || status}</Badge>;
 }
 
 export function CategoryBadge({ category }) {

@@ -111,7 +111,15 @@ export function validateOpeningStock({ item_id, weight_grams, quantity }) {
   return errors;
 }
 
-export function validatePaymentForm({ customer_id, method, amount, weight_grams, karat }) {
+export function validatePaymentForm({
+  customer_id,
+  method,
+  amount,
+  weight_grams,
+  karat,
+  cheque_number,
+  cheque_due_date,
+}) {
   const errors = {};
   if (!customer_id) errors.customer_id = 'طرف‌حساب را انتخاب کنید.';
   if (method === 'gold') {
@@ -128,6 +136,10 @@ export function validatePaymentForm({ customer_id, method, amount, weight_grams,
     if (amt === null || amt <= 0 || amt > MAX_PAYMENT) {
       errors.amount = 'مبلغ باید عدد صحیح مثبت (ریال) باشد.';
     }
+  }
+  if (method === 'cheque') {
+    if (!String(cheque_number || '').trim()) errors.cheque_number = 'شماره چک را وارد کنید.';
+    if (!cheque_due_date) errors.cheque_due_date = 'تاریخ سررسید چک را انتخاب کنید.';
   }
   return errors;
 }

@@ -179,6 +179,12 @@ const (
 
 var PayMethods = []string{"cash", "card", "cheque", "gold"}
 
+const (
+	ChequePending = "pending"
+	ChequeCleared = "cleared"
+	ChequeBounced = "bounced"
+)
+
 type Payment struct {
 	ID         int64     `json:"id"`
 	CustomerID int64     `json:"customer_id"`
@@ -191,6 +197,12 @@ type Payment struct {
 	PaidAt     time.Time `json:"paid_at"`
 	Notes      string    `json:"notes"`
 	CreatedAt  time.Time `json:"created_at"`
+	// Cheque fields are set only when Method is "cheque". The due date is YYYY-MM-DD.
+	ChequeNumber    string     `json:"cheque_number"`
+	ChequeBank      string     `json:"cheque_bank"`
+	ChequeDueDate   *string    `json:"cheque_due_date"`
+	ChequeStatus    *string    `json:"cheque_status"`
+	ChequeSettledAt *time.Time `json:"cheque_settled_at"`
 }
 
 type PaymentInput struct {
@@ -203,13 +215,17 @@ type PaymentInput struct {
 	Karat      int        `json:"karat"`
 	PaidAt     *time.Time `json:"paid_at"`
 	Notes      string     `json:"notes"`
+
+	ChequeNumber  string `json:"cheque_number"`
+	ChequeBank    string `json:"cheque_bank"`
+	ChequeDueDate string `json:"cheque_due_date"` // YYYY-MM-DD
 }
 
 // LedgerEntry is one row of a customer's account history. Amount is signed:
 // positive raises what the customer owes us, negative lowers it.
 type LedgerEntry struct {
 	Date        time.Time `json:"date"`
-	Type        string    `json:"type"` // sale, purchase, sale_return, receive, pay
+	Type        string    `json:"type"` // sale, purchase, sale_return, receive, pay, cheque_bounced
 	RefID       int64     `json:"ref_id"`
 	Description string    `json:"description"`
 	Amount      int64     `json:"amount"`

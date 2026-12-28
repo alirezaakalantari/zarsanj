@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Plus } from 'lucide-react';
 import { Alert } from '../components/Alert';
-import { PaymentDirectionBadge, PaymentMethodBadge } from '../components/Badge';
+import { ChequeStatusBadge, PaymentDirectionBadge, PaymentMethodBadge } from '../components/Badge';
+import { ChequeFields } from '../components/ChequeFields';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { DataTable } from '../components/DataTable';
 import { DateRangeFilter } from '../components/DateRangeFilter';
@@ -10,8 +11,9 @@ import { Field } from '../components/Field';
 import { JalaliDatePicker } from '../components/JalaliDatePicker';
 import { Modal } from '../components/Modal';
 import { Pagination } from '../components/Pagination';
+import { useAuth } from '../hooks/useAuth';
 import { useCustomerLookup } from '../hooks/useLookups';
-import { useCreatePayment, usePaymentsList } from '../hooks/usePayments';
+import { useCreatePayment, usePaymentsList, useSettleCheque } from '../hooks/usePayments';
 import { useLatestPrice } from '../hooks/usePrices';
 import { useToast } from '../hooks/useToast';
 import {
@@ -22,9 +24,11 @@ import {
   parseIntegerInput,
 } from '../services/calc';
 import {
+  CHEQUE_STATUS_LABELS,
   formatJalaliDateTime,
   formatRial,
   formatWeight,
+  isoToJalaliDisplay,
   localizeErrorMessage,
   PAYMENT_DIRECTION_LABELS,
   PAYMENT_METHOD_LABELS,
@@ -37,10 +41,12 @@ const LIMIT = 20;
 export function PaymentsPage() {
   const [searchParams] = useSearchParams();
   const toast = useToast();
+  const { isOwner } = useAuth();
 
   const initialCustomer = searchParams.get('customer_id') || '';
   const [customerFilter, setCustomerFilter] = useState(initialCustomer);
   const [invoiceFilter, setInvoiceFilter] = useState('');
+  const [chequeFilter, setChequeFilter] = useState(searchParams.get('cheque_status') || '');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [offset, setOffset] = useState(0);
@@ -48,6 +54,7 @@ export function PaymentsPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [pendingPayload, setPendingPayload] = useState(null);
+  const [settling, setSettling] = useState(null); // { row, status }
   const [form, setForm] = useState({
     customer_id: initialCustomer,
     invoice_id: '',
@@ -58,6 +65,9 @@ export function PaymentsPage() {
     karat: '18',
     paid_date: '',
     notes: '',
+    cheque_number: '',
+    cheque_bank: '',
+    cheque_due_date: '',
   });
   const [formErrors, setFormErrors] = useState({});
   const [submitError, setSubmitError] = useState('');
@@ -67,12 +77,14 @@ export function PaymentsPage() {
   const query = usePaymentsList({
     customer_id: customerFilter,
     invoice_id: invoiceFilter,
+    cheque_status: chequeFilter,
     from,
     to,
     limit: LIMIT,
     offset,
   });
   const createMutation = useCreatePayment();
+  const settleMutation = useSettleCheque();
 
   const price18 = priceQuery.data?.price18_per_gram || 0;
   const goldPreviewAmount =
@@ -94,6 +106,9 @@ export function PaymentsPage() {
       karat: '18',
       paid_date: '',
       notes: '',
+      cheque_number: '',
+      cheque_bank: '',
+      cheque_due_date: '',
     });
     setFormErrors({});
     setSubmitError('');
@@ -130,6 +145,11 @@ export function PaymentsPage() {
     } else {
       payload.amount = parseIntegerInput(form.amount);
     }
+    if (form.method === 'cheque') {
+      payload.cheque_number = normalizeDigits(form.cheque_number).trim();
+      payload.cheque_bank = form.cheque_bank.trim();
+      payload.cheque_due_date = form.cheque_due_date;
+    }
 
     setPendingPayload(payload);
     setConfirmOpen(true);
@@ -147,6 +167,16 @@ export function PaymentsPage() {
       setConfirmOpen(false);
       setSubmitError(localizeErrorMessage(err));
     }
+  };
+
+  const handleSettle = async () => {
+    try {
+      await settleMutation.mutateAsync({ id: settling.row.id, status: settling.status });
+      toast.success('وضعیت چک ثبت شد.');
+    } catch (err) {
+      toast.error(localizeErrorMessage(err));
+    }
+    setSettling(null);
   };
 
   const columns = [
@@ -194,6 +224,38 @@ export function PaymentsPage() {
           <span className="num text-xs">
             {formatWeight(row.weight_mg)} ({row.karat} عیار)
           </span>
+        ) : (
+          '—'
+        ),
+    },
+    {
+      key: 'cheque',
+      label: 'چک',
+      render: (row) =>
+        row.cheque_status ? (
+          <div className="cheque-cell">
+            <ChequeStatusBadge status={row.cheque_status} />
+            <span className="text-xs">
+              {row.cheque_bank} <span className="num">{row.cheque_number}</span>
+            </span>
+            {row.cheque_due_date && (
+              <span
+                className={`text-xs ${row.cheque_status === 'pending' && row.cheque_due_date < todayTehranISO() ? 'text-danger' : 'text-secondary'}`}
+              >
+                سررسید <span className="num">{isoToJalaliDisplay(row.cheque_due_date)}</span>
+              </span>
+            )}
+            {isOwner && row.cheque_status === 'pending' && (
+              <span className="cheque-actions">
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSettling({ row, status: 'cleared' })}>
+                  وصول شد
+                </button>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSettling({ row, status: 'bounced' })}>
+                  برگشت خورد
+                </button>
+              </span>
+            )}
+          </div>
         ) : (
           '—'
         ),
@@ -260,6 +322,24 @@ export function PaymentsPage() {
                   setOffset(0);
                 }}
               />
+            </Field>
+            <Field label="وضعیت چک" htmlFor="pay-filter-cheque">
+              <select
+                id="pay-filter-cheque"
+                className="select"
+                value={chequeFilter}
+                onChange={(e) => {
+                  setChequeFilter(e.target.value);
+                  setOffset(0);
+                }}
+              >
+                <option value="">همه تراکنش‌ها</option>
+                {Object.entries(CHEQUE_STATUS_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    چک {label}
+                  </option>
+                ))}
+              </select>
             </Field>
             <DateRangeFilter
               idPrefix="pay"
@@ -434,6 +514,10 @@ export function PaymentsPage() {
               </Field>
             )}
 
+            {form.method === 'cheque' && (
+              <ChequeFields idPrefix="pf" form={form} setForm={setForm} errors={formErrors} />
+            )}
+
             <Field
               label="تاریخ پرداخت (اختیاری)"
               htmlFor="pf-date"
@@ -491,6 +575,25 @@ export function PaymentsPage() {
         }
         confirmLabel="تأیید و ثبت"
         isPending={createMutation.isPending}
+      />
+
+      <ConfirmDialog
+        open={Boolean(settling)}
+        onClose={() => setSettling(null)}
+        onConfirm={handleSettle}
+        title={settling?.status === 'bounced' ? 'ثبت برگشت چک' : 'ثبت وصول چک'}
+        message={
+          settling
+            ? `چک ${settling.row.cheque_number} به مبلغ ${formatRial(settling.row.amount)}. ${
+                settling.status === 'bounced'
+                  ? 'مبلغ چک به مانده حساب و فاکتور برمی‌گردد. '
+                  : ''
+              }این وضعیت پس از ثبت قابل تغییر نیست.`
+            : ''
+        }
+        confirmLabel={settling?.status === 'bounced' ? 'تأیید برگشت' : 'تأیید وصول'}
+        variant={settling?.status === 'bounced' ? 'danger' : 'primary'}
+        isPending={settleMutation.isPending}
       />
     </>
   );

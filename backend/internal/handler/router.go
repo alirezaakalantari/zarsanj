@@ -62,6 +62,7 @@ func NewRouter(log *slog.Logger, db Pinger, svc *service.Services, corsOrigin st
 	mux.HandleFunc("POST /payments", a.authed(a.createPayment))
 	mux.HandleFunc("GET /payments", a.authed(a.listPayments))
 	mux.HandleFunc("GET /payments/{id}", a.authed(a.getPayment))
+	mux.HandleFunc("POST /payments/{id}/cheque", a.ownerOnly(a.settleCheque))
 
 	mux.HandleFunc("GET /ledger/totals", a.ownerOnly(a.ledgerTotals))
 

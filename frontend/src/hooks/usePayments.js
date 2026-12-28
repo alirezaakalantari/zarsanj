@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { createPayment, getPayment, listPayments } from '../services/paymentService';
+import { createPayment, getPayment, listPayments, settleCheque } from '../services/paymentService';
 import { queryKeys } from '../services/queryKeys';
 
 export function usePaymentsList(params) {
@@ -18,10 +18,13 @@ export function usePayment(id) {
   });
 }
 
-export function useCreatePayment() {
+export const useCreatePayment = () => usePaymentMutation(createPayment);
+export const useSettleCheque = () => usePaymentMutation(settleCheque);
+
+function usePaymentMutation(mutationFn) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: createPayment,
+    mutationFn,
     onSuccess: (created) => {
       qc.invalidateQueries({ queryKey: queryKeys.payments.all });
       if (created?.invoice_id) {

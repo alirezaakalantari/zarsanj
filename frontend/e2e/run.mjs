@@ -1,6 +1,7 @@
 // Full-stack test: throwaway PostgreSQL -> real Go backend -> Vite -> real browser.
 // Usage: npm run test:e2e   (needs Go and PostgreSQL binaries; no Docker, no running server)
 // `npm run local` starts the same stack and keeps it open for manual checking (Ctrl+C stops it).
+// `npm run demo` does that with made-up shop data already in it, for presentations.
 // Env: PG_BIN = folder with initdb/pg_ctl. E2E_DB_URL = use an EMPTY throwaway database instead.
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
@@ -46,13 +47,16 @@ try {
     VAT_BPS: '1000',
     ADMIN_USERNAME: 'admin',
     ADMIN_PASSWORD: 'e2e-owner-pass',
+    CASHIER_PASSWORD: 'e2e-cashier-pass',
   };
   const bin = (name) => path.join(work, name + exe);
-  for (const name of ['migrate', 'seed-admin', 'server']) {
+  const demo = process.argv.includes('--demo');
+  for (const name of ['migrate', 'seed-admin', 'server', ...(demo ? ['seed-demo'] : [])]) {
     run('go', ['build', '-o', bin(name), `./cmd/${name}`], { cwd: backend });
   }
   run(bin('migrate'), ['up'], { env });
   run(bin('seed-admin'), [], { env });
+  if (demo) run(bin('seed-demo'), [], { env });
 
   if (process.argv[2] === '--serve') {
     const webPort = process.env.E2E_WEB_PORT || '5190';
@@ -64,7 +68,7 @@ try {
         env: { ...env, API_PROXY_TARGET: `http://localhost:${env.PORT}` },
       }),
     ];
-    console.log(`\nOpen http://localhost:${webPort}  user: ${env.ADMIN_USERNAME}  password: ${env.ADMIN_PASSWORD}\nThe data is temporary. Press Ctrl+C to stop.\n`);
+    console.log(`\nOpen http://localhost:${webPort}  user: ${env.ADMIN_USERNAME}  password: ${env.ADMIN_PASSWORD}${demo ? `\nCashier: cashier  password: ${env.CASHIER_PASSWORD}` : ''}\nThe data is temporary. Press Ctrl+C to stop.\n`);
     await new Promise((resolve) => {
       for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, resolve);
       for (const child of children) child.on('exit', resolve).on('error', resolve);

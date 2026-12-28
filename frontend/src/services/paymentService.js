@@ -18,6 +18,11 @@ export async function getPayment(id) {
   return data;
 }
 
+export async function settleCheque({ id, status }) {
+  const { data } = await axiosInstance.post(`/payments/${id}/cheque`, { status });
+  return data;
+}
+
 export async function createPayment(payload) {
   const { data } = await axiosInstance.post('/payments', payload);
   return data;

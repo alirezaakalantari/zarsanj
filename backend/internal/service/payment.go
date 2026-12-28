@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -24,6 +25,9 @@ func (s *PaymentService) Get(ctx context.Context, id int64) (model.Payment, erro
 }
 
 func (s *PaymentService) List(ctx context.Context, f repository.PaymentFilter, p model.Page) ([]model.Payment, int, error) {
+	if f.ChequeStatus != "" && !oneOf(f.ChequeStatus, model.ChequePending, model.ChequeCleared, model.ChequeBounced) {
+		return nil, 0, model.Invalid("cheque_status must be pending, cleared or bounced")
+	}
 	return s.repo.List(ctx, f, p)
 }
 
@@ -76,6 +80,20 @@ func (s *PaymentService) Create(ctx context.Context, in model.PaymentInput, user
 		p.Amount = in.Amount
 	}
 
+	number, bank := trim(in.ChequeNumber), trim(in.ChequeBank)
+	if in.Method == "cheque" {
+		if number == "" || len(number) > 50 || len(bank) > 100 {
+			return model.Payment{}, model.Invalid("a cheque needs cheque_number (max 50 characters); cheque_bank is at most 100")
+		}
+		if _, err := time.Parse(time.DateOnly, in.ChequeDueDate); err != nil {
+			return model.Payment{}, model.Invalid("a cheque needs cheque_due_date like 2026-12-31")
+		}
+		status := model.ChequePending
+		p.ChequeNumber, p.ChequeBank, p.ChequeDueDate, p.ChequeStatus = number, bank, &in.ChequeDueDate, &status
+	} else if number != "" || bank != "" || in.ChequeDueDate != "" {
+		return model.Payment{}, model.Invalid("cheque fields are only for cheque payments")
+	}
+
 	var out model.Payment
 	err := inTx(ctx, s.db, func(tx pgx.Tx) error {
 		if _, err := repository.NewCustomerRepository(tx).Get(ctx, p.CustomerID); err != nil {
@@ -104,4 +122,20 @@ func (s *PaymentService) Create(ctx context.Context, in model.PaymentInput, user
 		return err
 	})
 	return out, err
+}
+
+// SettleCheque marks a pending cheque as cleared or bounced. Both are final: after a
+// bounce the debt is back and the customer pays again with a new payment.
+func (s *PaymentService) SettleCheque(ctx context.Context, id int64, status string) (model.Payment, error) {
+	if !oneOf(status, model.ChequeCleared, model.ChequeBounced) {
+		return model.Payment{}, model.Invalid("status must be cleared or bounced")
+	}
+	p, err := s.repo.SettleCheque(ctx, id, status)
+	if errors.Is(err, model.ErrNotFound) {
+		if _, err := s.repo.Get(ctx, id); err != nil {
+			return model.Payment{}, err
+		}
+		return model.Payment{}, model.Invalid("only a pending cheque can be settled")
+	}
+	return p, err
 }

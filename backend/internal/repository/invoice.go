@@ -12,7 +12,7 @@ type InvoiceRepository struct{ db DBTX }
 func NewInvoiceRepository(db DBTX) *InvoiceRepository { return &InvoiceRepository{db: db} }
 
 const invoiceCols = `id, number, kind, customer_id, vat_bps, gold_amount, wage_amount, profit_amount, vat_amount, total, notes, created_at,
-	COALESCE((SELECT SUM(amount) FROM payments p WHERE p.invoice_id = invoices.id), 0)`
+	COALESCE((SELECT SUM(amount) FROM payments p WHERE p.invoice_id = invoices.id AND p.cheque_status IS DISTINCT FROM 'bounced'), 0)`
 
 func scanInvoice(row interface{ Scan(...any) error }) (model.Invoice, error) {
 	var v model.Invoice

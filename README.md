@@ -13,12 +13,14 @@ zarsanj/
 │   ├── cmd/server/           # سرور HTTP
 │   ├── cmd/migrate/          # migrate up|down|status
 │   ├── cmd/seed-admin/       # ساخت اولین کاربر مدیر
+│   ├── cmd/seed-demo/        # داده نمایشی (فقط روی دیتابیس خالی)
 │   ├── Dockerfile
 │   └── internal/
 │       ├── config/           # خواندن کانفیگ از env
 │       ├── handler/          # handler ها، middleware، احراز هویت، فرمت خطا
 │       ├── service/          # منطق کسب‌وکار (اعتبارسنجی، فاکتور، پرداخت، گزارش)
 │       ├── repository/       # دسترسی به داده (الگوی DBTX)
+│       ├── demo/             # ساخت داده نمایشی
 │       ├── model/            # مدل‌ها و محاسبات مالی
 │       └── platform/postgres/  # pool و migration ها (goose)
 ├── docker-compose.yml        # PostgreSQL (و اختیاری خود بک‌اند)
@@ -59,15 +61,17 @@ cd frontend
 npm ci
 npm run test:e2e   # تست خودکار
 npm run local      # همان محیط برای بررسی دستی در http://localhost:5190 (Ctrl+C برای توقف)
+npm run demo       # همان محیط با داده نمایشی ساختگی، برای ارائه
 ```
 
-هر دو دستور خودشان یک PostgreSQL موقت و بک‌اند را بالا می‌آورند و در پایان پاک می‌کنند؛ Go، فایل‌های اجرایی PostgreSQL (مسیر دلخواه با `PG_BIN`) و مرورگر Edge (یا Chrome در لینوکس/مک) لازم است.
+هر سه دستور خودشان یک PostgreSQL موقت و بک‌اند را بالا می‌آورند و در پایان پاک می‌کنند؛ Go، فایل‌های اجرایی PostgreSQL (مسیر دلخواه با `PG_BIN`) و مرورگر Edge (یا Chrome در لینوکس/مک) لازم است.
 
 ## قراردادها
 
 - پول به **ریال** و وزن به **میلی‌گرم**، هر دو `int64`. هیچ‌جا float نیست.
 - قیمت طلا: ریال به ازای هر گرم **۱۸ عیار**؛ عیارهای دیگر `قیمت × عیار ÷ ۱۸`.
 - اجرت درصدی و سود فروشنده به صدم درصد (`700` = ۷٪) روی مبلغ طلا. مالیات روی (اجرت + سود) فروش و برگشت از فروش.
+- چک با وضعیت `pending` ثبت می‌شود و تا وقتی برگشت نخورده پرداخت حساب می‌شود. مدیر آن را یک‌بار `cleared` یا `bounced` می‌کند؛ با برگشت، بدهی مشتری و مانده فاکتور برمی‌گردد.
 - احراز هویت: `POST /auth/login` توکن JWT می‌دهد؛ به‌صورت `Authorization: Bearer <token>` بفرستید. نقش‌ها: `owner` و `cashier`.
 - خطاها همیشه `{"error":{"code":"...","message":"..."}}`. لیست‌ها `{"data":[...],"total":N,"limit":L,"offset":O}`.
 - تاریخ‌ها میلادی و ISO؛ تبدیل به شمسی با فرانت است. پارامتر `from`/`to` به‌صورت `YYYY-MM-DD` (به وقت تهران، شامل خود روز).
@@ -86,7 +90,8 @@ npm run local      # همان محیط برای بررسی دستی در http://
 | `POST /prices` (مدیر), `GET /prices`, `GET /prices/latest` | قیمت روز و تاریخچه |
 | `GET /inventory`, `GET /inventory/movements`, `POST /inventory/opening` (مدیر) | موجودی انبار |
 | `POST /invoices`, `GET /invoices`, `GET /invoices/{id}` | فاکتور فروش، خرید، برگشت از فروش |
-| `POST /payments`, `GET /payments`, `GET /payments/{id}` | دریافت و پرداخت (نقد، کارت، چک، طلا) |
+| `POST /payments`, `GET /payments`, `GET /payments/{id}` | دریافت و پرداخت (نقد، کارت، چک، طلا)؛ فیلتر چک با `cheque_status` و `cheque_due_to` |
+| `POST /payments/{id}/cheque` (مدیر) | ثبت وصول یا برگشت چک |
 | `GET /ledger/totals` (مدیر) | جمع بدهی‌ها و طلب‌ها |
 | `GET /reports/sales`, `/profit-loss`, `/inventory`, `/balances` (مدیر) | گزارش‌ها؛ فروش و بدهکاران با `?format=csv` خروجی CSV هم دارند |
 

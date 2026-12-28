@@ -4,10 +4,12 @@ import { ArrowRight, CreditCard, Printer } from 'lucide-react';
 import { Alert } from '../components/Alert';
 import {
   Badge,
+  ChequeStatusBadge,
   InvoiceKindBadge,
   PaymentDirectionBadge,
   PaymentMethodBadge,
 } from '../components/Badge';
+import { ChequeFields } from '../components/ChequeFields';
 import { DataTable } from '../components/DataTable';
 import { Field } from '../components/Field';
 import { Modal } from '../components/Modal';
@@ -17,7 +19,7 @@ import { useCustomerLookup, useItemLookup } from '../hooks/useLookups';
 import { useCreatePayment, usePaymentsList } from '../hooks/usePayments';
 import { useLatestPrice } from '../hooks/usePrices';
 import { useToast } from '../hooks/useToast';
-import { goldValue, karatPrice, parseGramsToMg, parseIntegerInput } from '../services/calc';
+import { goldValue, karatPrice, normalizeDigits, parseGramsToMg, parseIntegerInput } from '../services/calc';
 import {
   formatJalaliDateTime,
   formatPercent,
@@ -54,6 +56,9 @@ export function InvoiceDetailPage() {
     weight_grams: '',
     karat: '18',
     notes: '',
+    cheque_number: '',
+    cheque_bank: '',
+    cheque_due_date: '',
   });
   const [payErrors, setPayErrors] = useState({});
   const [paySubmitErr, setPaySubmitErr] = useState('');
@@ -65,6 +70,9 @@ export function InvoiceDetailPage() {
       weight_grams: '',
       karat: '18',
       notes: '',
+      cheque_number: '',
+      cheque_bank: '',
+      cheque_due_date: '',
     });
     setPayErrors({});
     setPaySubmitErr('');
@@ -103,6 +111,11 @@ export function InvoiceDetailPage() {
       payload.karat = parseIntegerInput(payForm.karat);
     } else {
       payload.amount = parseIntegerInput(payForm.amount);
+    }
+    if (payForm.method === 'cheque') {
+      payload.cheque_number = normalizeDigits(payForm.cheque_number).trim();
+      payload.cheque_bank = payForm.cheque_bank.trim();
+      payload.cheque_due_date = payForm.cheque_due_date;
     }
 
     try {
@@ -182,7 +195,12 @@ export function InvoiceDetailPage() {
     {
       key: 'method',
       label: 'روش',
-      render: (row) => <PaymentMethodBadge method={row.method} />,
+      render: (row) => (
+        <>
+          <PaymentMethodBadge method={row.method} />{' '}
+          {row.cheque_status && <ChequeStatusBadge status={row.cheque_status} />}
+        </>
+      ),
     },
     {
       key: 'gold',
@@ -440,6 +458,12 @@ export function InvoiceDetailPage() {
                 onChange={(e) => setPayForm((f) => ({ ...f, amount: e.target.value }))}
               />
             </Field>
+          )}
+
+          {payForm.method === 'cheque' && (
+            <div className="form-grid">
+              <ChequeFields idPrefix="qp" form={payForm} setForm={setPayForm} errors={payErrors} />
+            </div>
           )}
 
           <Field label="یادداشت" htmlFor="qp-notes">
