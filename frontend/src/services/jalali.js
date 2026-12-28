@@ -189,6 +189,11 @@ export function todayTehranISO(now = new Date()) {
   return formatISODate(gy, gm, gd);
 }
 
+export function addDaysISO(iso, days) {
+  const { gy, gm, gd } = parseISODate(iso);
+  return new Date(Date.UTC(gy, gm - 1, gd + days)).toISOString().slice(0, 10);
+}
+
 /**
  * Returns the Gregorian YYYY-MM-DD range for the current Jalali month so far (Tehran time).
  */

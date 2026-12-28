@@ -81,6 +81,25 @@ func (a *API) getPayment(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, p)
 }
 
+func (a *API) settleCheque(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Status string `json:"status"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	p, err := a.svc.Payments.SettleCheque(r.Context(), id, in.Status)
+	if err != nil {
+		fail(a.log, w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, p)
+}
+
 func (a *API) listPayments(w http.ResponseWriter, r *http.Request) {
 	p, ok := pageQuery(w, r)
 	if !ok {
@@ -98,8 +117,16 @@ func (a *API) listPayments(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	list, total, err := a.svc.Payments.List(r.Context(),
-		repository.PaymentFilter{CustomerID: cust, InvoiceID: inv, From: from, To: to}, p)
+	dueTo, ok := dateQuery(w, r, "cheque_due_to")
+	if !ok {
+		return
+	}
+	if dueTo != nil {
+		next := dueTo.AddDate(0, 0, 1)
+		dueTo = &next
+	}
+	list, total, err := a.svc.Payments.List(r.Context(), repository.PaymentFilter{CustomerID: cust, InvoiceID: inv, From: from, To: to,
+		ChequeStatus: r.URL.Query().Get("cheque_status"), ChequeDueTo: dueTo}, p)
 	if err != nil {
 		fail(a.log, w, r, err)
 		return

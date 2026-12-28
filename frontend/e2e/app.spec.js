@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
+import { addDaysISO, isoToJalaliDisplay, todayTehranISO } from '../src/services/jalali.js';
 
 // One shop, one story: every step uses the data made by the steps before it.
 test.describe.configure({ mode: 'serial' });
@@ -156,6 +157,50 @@ test('customer ledger: balance and Persian descriptions', async () => {
   await expect(table.getByRole('row')).toHaveCount(4);
   await expect(table).not.toContainText(/invoice|cash/);
   expect(await unitIsLeft(page.locator('.stat-value').first())).toBe(true);
+});
+
+test('cheque: due date, dashboard reminder, and a bounce brings the debt back', async () => {
+  await page.goto('/payments');
+  await button('ثبت دریافت / پرداخت').click();
+  await page.selectOption('#pf-cust', String(customerId));
+  await page.selectOption('#pf-method', 'cheque');
+  await page.fill('#pf-amount', '99000000');
+  await button('بررسی و ثبت').click();
+  await expect(page.getByText('تاریخ سررسید چک را انتخاب کنید.')).toBeVisible();
+  await page.fill('#pf-cheque-number', '۱۲۳۴۵۶');
+  await page.fill('#pf-cheque-bank', 'ملت');
+  await page.locator('#pf-cheque-due').click();
+  await button('امروز').click();
+  await button('بررسی و ثبت').click();
+  await button('تأیید و ثبت').click();
+  await expect(page.locator('.data-table').getByText('در انتظار وصول')).toBeVisible();
+
+  // Due in exactly 7 days is listed on the dashboard, 8 days is not.
+  for (const days of [7, 8]) {
+    await api('POST', '/payments', {
+      customer_id: customerId, direction: 'receive', method: 'cheque', amount: 1,
+      cheque_number: `due-${days}`, cheque_due_date: addDaysISO(todayTehranISO(), days),
+    });
+  }
+  await page.goto('/');
+  const due = page.locator('#due-cheques');
+  await expect(due.getByText('123456')).toBeVisible();
+  await expect(due.getByText('due-7')).toBeVisible();
+  await expect(due.getByText('due-8')).toHaveCount(0);
+  await expect(due.getByText(isoToJalaliDisplay(todayTehranISO()))).toBeVisible();
+
+  const balance = async () => (await api('GET', `/customers/${customerId}/ledger`)).balance_rial;
+  expect(await balance()).toBe(199_000_000 - 99_000_000 - 2);
+  await due.getByRole('link', { name: 'همه چک‌های در انتظار' }).click();
+  await expect(page.locator('#pay-filter-cheque')).toHaveValue('pending');
+  const row = page.getByRole('row').filter({ hasText: '123456' });
+  await row.getByRole('button', { name: 'برگشت خورد' }).click();
+  await button('تأیید برگشت').click();
+  await expect(page.getByText('وضعیت چک ثبت شد.')).toBeVisible();
+  await expect(row).toHaveCount(0);
+  expect(await balance()).toBe(199_000_000 - 2);
+  await page.goto(`/customers/${customerId}`);
+  await expect(page.locator('.data-table').getByText('برگشت چک')).toBeVisible();
 });
 
 test('reports load and CSV downloads', async () => {

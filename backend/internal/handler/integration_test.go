@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alirezaakalantari/zarsanj/backend/internal/demo"
 	"github.com/alirezaakalantari/zarsanj/backend/internal/platform/postgres"
 	"github.com/alirezaakalantari/zarsanj/backend/internal/repository"
 	"github.com/alirezaakalantari/zarsanj/backend/internal/service"
@@ -327,6 +329,118 @@ func TestSalesReportGroupsByTehranDay(t *testing.T) {
 		}
 		if got := period.In(service.Tehran).Format("2006-01-02 15:04"); got != "2026-12-01 00:00" {
 			t.Fatalf("%s period = %s, want 2026-12-01 00:00 Tehran", group, got)
+		}
+	}
+}
+
+func TestCheques(t *testing.T) {
+	e := newEnv(t)
+	owner, cashier := e.login("owner", "owner-pass-1"), e.login("cashier", "cashier-pass-1")
+	item := e.want(201, "POST", "/items", owner, map[string]any{"name": "شمش", "category": "bar", "karat": 24})
+	e.want(201, "POST", "/inventory/opening", owner, map[string]any{"item_id": num(item, "id"), "weight_mg": 10_000, "quantity": 10})
+	cust := e.want(201, "POST", "/customers", owner, map[string]string{"name": "مشتری"})
+	inv := e.want(201, "POST", "/invoices", owner, map[string]any{"kind": "sale", "customer_id": num(cust, "id"),
+		"lines": []map[string]any{{"item_id": num(item, "id"), "weight_mg": 1000, "unit_price": 1_000}}})
+	invPath, custPath := "/invoices/"+strconv.FormatInt(num(inv, "id"), 10), "/customers/"+strconv.FormatInt(num(cust, "id"), 10)
+
+	body := func(extra map[string]any) map[string]any {
+		b := map[string]any{"customer_id": num(cust, "id"), "invoice_id": num(inv, "id"), "direction": "receive", "method": "cheque", "amount": 500}
+		for k, v := range extra {
+			b[k] = v
+		}
+		return b
+	}
+	e.want(400, "POST", "/payments", cashier, body(nil))
+	e.want(400, "POST", "/payments", cashier, body(map[string]any{"cheque_number": "1", "cheque_due_date": "2026-02-31"}))
+	e.want(400, "POST", "/payments", cashier, body(map[string]any{"method": "cash", "cheque_number": "1"}))
+	late := e.want(201, "POST", "/payments", cashier, body(map[string]any{"cheque_number": "2", "cheque_due_date": "2027-02-01"}))
+	soon := e.want(201, "POST", "/payments", cashier, body(map[string]any{"cheque_number": "1", "cheque_bank": "ملت", "cheque_due_date": "2027-01-05"}))
+	if soon["cheque_status"] != "pending" || soon["cheque_due_date"] != "2027-01-05" {
+		t.Fatalf("cheque = %v", soon)
+	}
+
+	list := e.want(200, "GET", "/payments?cheque_status=pending", cashier, nil)["data"].([]any)
+	if len(list) != 2 || num(list[0].(map[string]any), "id") != num(soon, "id") {
+		t.Fatalf("pending cheques must come earliest due first: %v", list)
+	}
+	if l := e.want(200, "GET", "/payments?cheque_status=pending&cheque_due_to=2027-01-05", cashier, nil); num(l, "total") != 1 {
+		t.Fatalf("due filter includes its last day only: %v", l)
+	}
+	if l := e.want(200, "GET", "/payments?cheque_status=pending&cheque_due_to=2027-01-04", cashier, nil); num(l, "total") != 0 {
+		t.Fatalf("due filter: %v", l)
+	}
+	e.want(400, "GET", "/payments?cheque_status=nope", cashier, nil)
+
+	check := func(paid, balance int64, entries int) {
+		t.Helper()
+		if got := num(e.want(200, "GET", invPath, owner, nil), "paid_amount"); got != paid {
+			t.Fatalf("paid_amount = %d, want %d", got, paid)
+		}
+		led := e.want(200, "GET", custPath+"/ledger", owner, nil)
+		if num(led, "balance_rial") != balance || len(led["entries"].([]any)) != entries {
+			t.Fatalf("ledger = %v, want balance %d and %d entries", led, balance, entries)
+		}
+		if got := num(e.want(200, "GET", "/ledger/totals", owner, nil), "total_debt"); got != balance {
+			t.Fatalf("total_debt = %d, want %d", got, balance)
+		}
+	}
+	settle := func(p map[string]any) string { return "/payments/" + strconv.FormatInt(num(p, "id"), 10) + "/cheque" }
+	check(1000, 0, 3)
+	e.want(403, "POST", settle(soon), cashier, map[string]string{"status": "bounced"})
+	e.want(400, "POST", settle(soon), owner, map[string]string{"status": "pending"})
+	e.want(404, "POST", "/payments/999/cheque", owner, map[string]string{"status": "cleared"})
+	e.want(200, "POST", settle(late), owner, map[string]string{"status": "cleared"})
+	check(1000, 0, 3)
+	e.want(200, "POST", settle(soon), owner, map[string]string{"status": "bounced"})
+	check(500, 500, 4) // the debt is back, and the history shows why
+	e.want(400, "POST", settle(soon), owner, map[string]string{"status": "cleared"})
+
+	cash := e.want(201, "POST", "/payments", cashier, body(map[string]any{"method": "cash"}))
+	check(1000, 0, 5)
+	e.want(400, "POST", settle(cash), owner, map[string]string{"status": "cleared"})
+}
+
+func TestDemoData(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	pool, err := postgres.Connect(ctx, os.Getenv("TEST_DB_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(ctx, `DELETE FROM users WHERE username = 'cashier'`); err != nil {
+		t.Fatal(err)
+	}
+	seed := func() error {
+		return demo.Seed(ctx, pool, service.Config{JWTSecret: "test-secret-0123456789", VATBps: 1000}, "cashier-pass-1")
+	}
+	if err := seed(); err != nil {
+		t.Fatal(err)
+	}
+	if err := seed(); !errors.Is(err, demo.ErrNotEmpty) {
+		t.Fatalf("second seed: %v, want ErrNotEmpty", err)
+	}
+
+	owner := e.login("owner", "owner-pass-1")
+	now := time.Now().In(service.Tehran)
+	day := func(n int) string { return now.AddDate(0, 0, n).Format(time.DateOnly) }
+	months := e.want(200, "GET", "/reports/sales?group=month&from="+day(-120)+"&to="+day(0), owner, nil)["data"].([]any)
+	if len(months) < 4 {
+		t.Fatalf("sales cover %d months, want at least 4", len(months))
+	}
+	if l := e.want(200, "GET", "/payments?cheque_status=pending&cheque_due_to="+day(7), owner, nil); num(l, "total") < 3 {
+		t.Fatalf("cheques due this week: %v", l)
+	}
+	if l := e.want(200, "GET", "/payments?cheque_status=bounced", owner, nil); num(l, "total") < 1 {
+		t.Fatalf("bounced cheques: %v", l)
+	}
+	for _, table := range []string{"invoices", "payments", "gold_prices", "inventory_movements"} {
+		var today int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM `+table+` WHERE created_at > now() - interval '1 minute'`).Scan(&today); err != nil {
+			t.Fatal(err)
+		}
+		if today != 0 {
+			t.Fatalf("%d rows of %s were not moved into the past", today, table)
 		}
 	}
 }

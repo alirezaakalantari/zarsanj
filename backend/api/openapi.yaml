@@ -323,6 +323,8 @@ paths:
       parameters:
         - {name: customer_id, in: query, schema: {type: integer, format: int64}}
         - {name: invoice_id, in: query, schema: {type: integer, format: int64}}
+        - {name: cheque_status, in: query, description: "Only cheques with this status, earliest due date first", schema: {$ref: "#/components/schemas/ChequeStatus"}}
+        - {name: cheque_due_to, in: query, description: "Only cheques due on or before this date (YYYY-MM-DD)", schema: {type: string, format: date}}
         - {$ref: "#/components/parameters/from"}
         - {$ref: "#/components/parameters/to"}
         - {$ref: "#/components/parameters/limit"}
@@ -337,6 +339,8 @@ paths:
         Other methods need `amount`. With `invoice_id`, the invoice must belong to the customer, the
         direction must match (sale: receive; purchase and sale_return: pay) and the payment cannot exceed
         the unpaid amount. Omit `invoice_id` for an on-account payment.
+        `method=cheque` also needs `cheque_number` and `cheque_due_date`. A cheque starts as `pending`
+        and counts as paid until it bounces.
       requestBody:
         required: true
         content: {application/json: {schema: {$ref: "#/components/schemas/PaymentInput"}}}
@@ -350,6 +354,19 @@ paths:
       summary: Get one payment
       responses:
         "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/Payment"}}}}
+        "404": {$ref: "#/components/responses/Error"}
+  /payments/{id}/cheque:
+    parameters: [{$ref: "#/components/parameters/id"}]
+    post:
+      tags: [payments]
+      summary: Mark a pending cheque as cleared or bounced (owner only)
+      description: Final. A bounced cheque no longer counts as paid, so the customer's debt and the invoice's unpaid amount come back.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [status], properties: {status: {type: string, enum: [cleared, bounced]}}}}}
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/Payment"}}}}
+        "400": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
   /ledger/totals:
     get:
@@ -618,7 +635,7 @@ components:
         profit_amount: {type: integer, format: int64}
         vat_amount: {type: integer, format: int64}
         total: {type: integer, format: int64}
-        paid_amount: {type: integer, format: int64, description: Sum of payments linked to this invoice}
+        paid_amount: {type: integer, format: int64, description: "Sum of payments linked to this invoice, without bounced cheques"}
         notes: {type: string}
         created_at: {type: string, format: date-time}
         lines: {type: array, items: {$ref: "#/components/schemas/InvoiceLine"}}
@@ -629,6 +646,7 @@ components:
         total: {type: integer}
         limit: {type: integer}
         offset: {type: integer}
+    ChequeStatus: {type: string, enum: [pending, cleared, bounced]}
     PaymentInput:
       type: object
       required: [customer_id, direction, method]
@@ -642,6 +660,9 @@ components:
         karat: {type: integer, minimum: 1, maximum: 24, description: Gold payments only}
         paid_at: {type: string, format: date-time, description: Defaults to now}
         notes: {type: string}
+        cheque_number: {type: string, maxLength: 50, description: Required for cheques}
+        cheque_bank: {type: string, maxLength: 100, description: Cheques only}
+        cheque_due_date: {type: string, format: date, description: Required for cheques}
     Payment:
       type: object
       properties:
@@ -656,6 +677,11 @@ components:
         paid_at: {type: string, format: date-time}
         notes: {type: string}
         created_at: {type: string, format: date-time}
+        cheque_number: {type: string}
+        cheque_bank: {type: string}
+        cheque_due_date: {type: string, format: date, nullable: true}
+        cheque_status: {allOf: [{$ref: "#/components/schemas/ChequeStatus"}], nullable: true}
+        cheque_settled_at: {type: string, format: date-time, nullable: true}
     PaymentList:
       type: object
       properties:
@@ -675,7 +701,7 @@ components:
             type: object
             properties:
               date: {type: string, format: date-time}
-              type: {type: string, enum: [sale, purchase, sale_return, receive, pay]}
+              type: {type: string, enum: [sale, purchase, sale_return, receive, pay, cheque_bounced]}
               ref_id: {type: integer, format: int64, description: Invoice or payment id}
               description: {type: string}
               amount: {type: integer, format: int64, description: "Signed: positive raises what the customer owes"}

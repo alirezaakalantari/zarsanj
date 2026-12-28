@@ -132,6 +132,9 @@ describe('validators', () => {
     expect(validateUserForm({ name: 'a', username: 'ab', password: '123', role: 'cashier' })).toHaveProperty('password');
     expect(Object.keys(validatePaymentForm({ customer_id: '1', method: 'gold', weight_grams: '2.5', karat: '18' }))).toHaveLength(0);
     expect(validatePaymentForm({ customer_id: '1', method: 'cash', amount: '0' })).toHaveProperty('amount');
+    const cheque = { customer_id: '1', method: 'cheque', amount: '5' };
+    expect(Object.keys(validatePaymentForm(cheque))).toEqual(['cheque_number', 'cheque_due_date']);
+    expect(validatePaymentForm({ ...cheque, cheque_number: '12', cheque_due_date: '2027-01-05' })).toEqual({});
   });
 });
 

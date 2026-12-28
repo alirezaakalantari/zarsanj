@@ -11,7 +11,8 @@ type LedgerRepository struct{ db DBTX }
 func NewLedgerRepository(db DBTX) *LedgerRepository { return &LedgerRepository{db: db} }
 
 // Entries returns every invoice and payment of a customer, oldest first, with the
-// signed amount and the running balance filled in.
+// signed amount and the running balance filled in. A bounced cheque stays in the history
+// and gets a second row that cancels it.
 func (r *LedgerRepository) Entries(ctx context.Context, customerID int64) ([]model.LedgerEntry, error) {
 	rows, err := r.db.Query(ctx,
 		`SELECT date, type, ref_id, description, amount FROM (
@@ -22,6 +23,10 @@ func (r *LedgerRepository) Entries(ctx context.Context, customerID int64) ([]mod
 		   SELECT paid_at, direction, id, method,
 		          CASE direction WHEN 'pay' THEN amount ELSE -amount END
 		   FROM payments WHERE customer_id = $1
+		   UNION ALL
+		   SELECT cheque_settled_at, 'cheque_bounced', id, method,
+		          CASE direction WHEN 'pay' THEN -amount ELSE amount END
+		   FROM payments WHERE customer_id = $1 AND cheque_status = 'bounced'
 		 ) t ORDER BY date, type, ref_id`, customerID)
 	if err != nil {
 		return nil, err
@@ -49,6 +54,7 @@ func (r *LedgerRepository) Balances(ctx context.Context) ([]model.CustomerBalanc
 		     SELECT customer_id, CASE kind WHEN 'sale' THEN total ELSE -total END AS amount FROM invoices
 		     UNION ALL
 		     SELECT customer_id, CASE direction WHEN 'pay' THEN amount ELSE -amount END FROM payments
+		     WHERE cheque_status IS DISTINCT FROM 'bounced'
 		   ) t GROUP BY customer_id
 		 ) b ON b.customer_id = c.id WHERE b.balance <> 0 ORDER BY b.balance DESC, c.id`)
 	if err != nil {

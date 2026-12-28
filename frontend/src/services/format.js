@@ -89,6 +89,12 @@ export const PAYMENT_METHOD_LABELS = {
   gold: 'طلا',
 };
 
+export const CHEQUE_STATUS_LABELS = {
+  pending: 'در انتظار وصول',
+  cleared: 'وصول شده',
+  bounced: 'برگشتی',
+};
+
 export const MOVEMENT_DIR_LABELS = {
   in: 'ورود',
   out: 'خروج',
@@ -106,6 +112,7 @@ export const LEDGER_TYPE_LABELS = {
   sale_return: 'برگشت از فروش',
   receive: 'دریافت',
   pay: 'پرداخت',
+  cheque_bounced: 'برگشت چک',
 };
 
 /**
@@ -122,6 +129,7 @@ const ERROR_PATTERNS = [
   [/mobile must look like 09123456789/i, () => 'شماره موبایل باید با 09 شروع شود و 11 رقم باشد.'],
   [/national_id must be 10 digits/i, () => 'کد ملی باید دقیقاً 10 رقم باشد.'],
   [/a purchase has no seller profit/i, () => 'فاکتور خرید سود فروشنده ندارد.'],
+  [/only a pending cheque can be settled/i, () => 'وضعیت این چک قبلاً ثبت شده است.'],
   [/invoice belongs to another customer/i, () => 'این فاکتور متعلق به طرف‌حساب دیگری است.'],
   [/a sale invoice is settled with direction receive/i, () => 'تسویه فاکتور فروش باید با نوع «دریافت» ثبت شود.'],
   [/a purchase invoice is settled with direction pay/i, () => 'تسویه فاکتور خرید باید با نوع «پرداخت» ثبت شود.'],

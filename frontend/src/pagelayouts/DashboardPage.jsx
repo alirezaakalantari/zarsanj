@@ -21,8 +21,8 @@ import { useCustomerLookup } from '../hooks/useLookups';
 import { usePaymentsList } from '../hooks/usePayments';
 import { useLatestPrice } from '../hooks/usePrices';
 import { useProfitLossReport } from '../hooks/useReports';
-import { formatJalaliDate, formatRial, formatWeight } from '../services/format';
-import { currentTehranMonthRange } from '../services/jalali';
+import { formatJalaliDate, formatRial, formatWeight, isoToJalaliDisplay } from '../services/format';
+import { addDaysISO, currentTehranMonthRange, todayTehranISO } from '../services/jalali';
 
 export function DashboardPage() {
   const { user, isOwner } = useAuth();
@@ -34,6 +34,10 @@ export function DashboardPage() {
   const stockQuery = useStockList({});
   const invoicesQuery = useInvoicesList({ limit: 5, offset: 0 });
   const paymentsQuery = usePaymentsList({ limit: 5, offset: 0 });
+  const today = todayTehranISO();
+  // Overdue cheques stay in this list until someone settles them.
+  const chequesQuery = usePaymentsList({ cheque_status: 'pending', cheque_due_to: addDaysISO(today, 7), limit: 5, offset: 0 });
+  const chequeTotal = chequesQuery.data?.total || 0;
   const { getCustomerName } = useCustomerLookup(true);
 
   const stockRows = stockQuery.data?.data || [];
@@ -104,6 +108,44 @@ export function DashboardPage() {
       key: 'paid_at',
       label: 'تاریخ',
       render: (row) => <span className="num text-xs text-muted">{formatJalaliDate(row.paid_at)}</span>,
+    },
+  ];
+
+  const chequeColumns = [
+    {
+      key: 'cheque_due_date',
+      label: 'سررسید',
+      render: (row) => (
+        <span className={row.cheque_due_date < today ? 'text-danger fw-600' : ''}>
+          <span className="num">{isoToJalaliDisplay(row.cheque_due_date)}</span>
+          {row.cheque_due_date < today && ' (گذشته)'}
+        </span>
+      ),
+    },
+    {
+      key: 'direction',
+      label: 'جهت',
+      render: (row) => <PaymentDirectionBadge direction={row.direction} />,
+    },
+    {
+      key: 'customer_id',
+      label: 'طرف‌حساب',
+      render: (row) => getCustomerName(row.customer_id),
+    },
+    {
+      key: 'cheque_number',
+      label: 'چک',
+      render: (row) => (
+        <>
+          {row.cheque_bank} <span className="num">{row.cheque_number}</span>
+        </>
+      ),
+    },
+    {
+      key: 'amount',
+      label: 'مبلغ',
+      align: 'end',
+      render: (row) => <span className="num fw-600">{formatRial(row.amount)}</span>,
     },
   ];
 
@@ -223,6 +265,21 @@ export function DashboardPage() {
               <span className="num">{totalStockQty}</span> قطعه قابل فروش
             </span>
           </div>
+        </div>
+      )}
+
+      {chequeTotal > 0 && (
+        <div className="card" id="due-cheques">
+          <div className="card-header">
+            <h2>
+              چک‌های سررسید تا ۷ روز آینده (<span className="num">{chequeTotal}</span>)
+            </h2>
+            <Link to="/payments?cheque_status=pending" className="btn btn-ghost btn-sm">
+              همه چک‌های در انتظار
+              <ArrowLeft size={14} />
+            </Link>
+          </div>
+          <DataTable columns={chequeColumns} rows={chequesQuery.data?.data || []} />
         </div>
       )}
 
