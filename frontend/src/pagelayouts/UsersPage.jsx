@@ -1,11 +1,14 @@
 import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { UserPlus } from 'lucide-react';
 import { Alert } from '../components/Alert';
 import { RoleBadge } from '../components/Badge';
+import { DataTable } from '../components/DataTable';
 import { Field } from '../components/Field';
 import { useToast } from '../hooks/useToast';
-import { createUser } from '../services/authService';
+import { createUser, listUsers } from '../services/authService';
 import { formatJalaliDateTime, localizeErrorMessage } from '../services/format';
+import { queryKeys } from '../services/queryKeys';
 import { validateUserForm } from '../services/validators';
 
 const EMPTY_FORM = {
@@ -15,13 +18,25 @@ const EMPTY_FORM = {
   role: 'cashier',
 };
 
+const COLUMNS = [
+  { key: 'name', label: 'نام', render: (row) => <span className="fw-600">{row.name}</span> },
+  { key: 'username', label: 'نام کاربری', render: (row) => <span className="ltr">{row.username}</span> },
+  { key: 'role', label: 'نقش', render: (row) => <RoleBadge role={row.role} /> },
+  {
+    key: 'created_at',
+    label: 'زمان ایجاد',
+    render: (row) => <span className="num text-xs text-muted">{formatJalaliDateTime(row.created_at)}</span>,
+  },
+];
+
 export function UsersPage() {
   const toast = useToast();
   const [form, setForm] = useState(EMPTY_FORM);
   const [errors, setErrors] = useState({});
   const [submitError, setSubmitError] = useState('');
-  const [createdUsers, setCreatedUsers] = useState([]);
   const [isPending, setIsPending] = useState(false);
+  const qc = useQueryClient();
+  const query = useQuery({ queryKey: queryKeys.users, queryFn: listUsers });
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -38,7 +53,7 @@ export function UsersPage() {
         password: form.password,
         role: form.role,
       });
-      setCreatedUsers((prev) => [created, ...prev]);
+      qc.invalidateQueries({ queryKey: queryKeys.users });
       setForm(EMPTY_FORM);
       toast.success(`کاربر «${created.name}» با موفقیت ایجاد شد.`);
     } catch (err) {
@@ -52,15 +67,10 @@ export function UsersPage() {
     <>
       <div className="page-header">
         <div className="page-header-text">
-          <h1>افزودن کاربر</h1>
-          <p className="text-sm text-secondary">ایجاد حساب کاربری جدید برای مدیر یا صندوقدار فروشگاه.</p>
+          <h1>کاربران</h1>
+          <p className="text-sm text-secondary">حساب‌های مدیر و فروشنده فروشگاه و سطح دسترسی هر کدام.</p>
         </div>
       </div>
-
-      <Alert variant="info">
-        سرور در حال حاضر فقط قابلیت <strong>ایجاد کاربر جدید</strong> (<code>POST /users</code>) را ارائه می‌دهد و
-        فهرست‌گیری یا ویرایش/غیرفعال‌سازی کاربران در API موجود نیست.
-      </Alert>
 
       <div className="card" style={{ maxWidth: 680 }}>
         <div className="card-header">
@@ -139,37 +149,13 @@ export function UsersPage() {
         </div>
       </div>
 
-      {createdUsers.length > 0 && (
-        <div className="card" style={{ maxWidth: 680 }}>
-          <div className="card-header">
-            <h2>کاربران ایجادشده در این نشست</h2>
-          </div>
-          <div className="table-scroll">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>نام</th>
-                  <th>نام کاربری</th>
-                  <th>نقش</th>
-                  <th>زمان ایجاد</th>
-                </tr>
-              </thead>
-              <tbody>
-                {createdUsers.map((u) => (
-                  <tr key={u.id}>
-                    <td className="fw-600">{u.name}</td>
-                    <td className="ltr">{u.username}</td>
-                    <td>
-                      <RoleBadge role={u.role} />
-                    </td>
-                    <td className="num text-xs text-muted">{formatJalaliDateTime(u.created_at)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+      {query.isError && <Alert variant="danger">{localizeErrorMessage(query.error)}</Alert>}
+      <div className="card" style={{ maxWidth: 680 }}>
+        <div className="card-header">
+          <h2>کاربران فعلی</h2>
         </div>
-      )}
+        <DataTable columns={COLUMNS} rows={query.data?.data || []} isLoading={query.isLoading} />
+      </div>
     </>
   );
 }

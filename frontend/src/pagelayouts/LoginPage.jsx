@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { Alert } from '../components/Alert';
 import { BrandLogo } from '../components/BrandLogo';
 import { Field } from '../components/Field';
@@ -90,6 +90,10 @@ export function LoginPage() {
             {isPending ? 'در حال ورود...' : 'ورود به سامانه'}
           </button>
         </form>
+
+        <p className="text-sm" style={{ textAlign: 'center' }}>
+          فروشگاه جدید دارید؟ <Link to="/signup">ثبت‌نام کنید</Link>
+        </p>
 
         <div className="login-footer">
           <span className="health-dot-wrap" style={{ border: 'none', background: 'transparent' }}>

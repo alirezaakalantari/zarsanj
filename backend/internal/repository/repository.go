@@ -16,6 +16,19 @@ type DBTX interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
+type shopKey struct{}
+
+// WithShop puts the shop of the signed-in user in the context. Every query below is
+// limited to it; without a shop, reads find nothing and inserts fail.
+func WithShop(ctx context.Context, id int64) context.Context {
+	return context.WithValue(ctx, shopKey{}, id)
+}
+
+func shopID(ctx context.Context) int64 {
+	id, _ := ctx.Value(shopKey{}).(int64)
+	return id
+}
+
 // HealthRepository is the smallest example of the pattern; /health uses it.
 type HealthRepository struct{ db DBTX }
 

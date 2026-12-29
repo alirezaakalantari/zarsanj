@@ -21,12 +21,14 @@ func scanInvoice(row interface{ Scan(...any) error }) (model.Invoice, error) {
 	return v, mapErr(err)
 }
 
-// Create inserts the invoice header and its lines. The number comes from a sequence.
+// Create inserts the invoice header and its lines. Numbers count up per shop; the
+// counter row stays locked until the transaction ends, so there are no gaps or repeats.
 func (r *InvoiceRepository) Create(ctx context.Context, v model.Invoice, userID int64) (model.Invoice, error) {
 	err := r.db.QueryRow(ctx,
-		`INSERT INTO invoices (kind, customer_id, vat_bps, gold_amount, wage_amount, profit_amount, vat_amount, total, notes, created_by)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id, number, created_at`,
-		v.Kind, v.CustomerID, v.VATBps, v.GoldAmount, v.WageAmount, v.ProfitAmount, v.VATAmount, v.Total, v.Notes, userID).
+		`WITH n AS (UPDATE shops SET last_invoice_number = last_invoice_number + 1 WHERE id = $11 RETURNING last_invoice_number)
+		 INSERT INTO invoices (kind, customer_id, vat_bps, gold_amount, wage_amount, profit_amount, vat_amount, total, notes, created_by, shop_id, number)
+		 SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, last_invoice_number FROM n RETURNING id, number, created_at`,
+		v.Kind, v.CustomerID, v.VATBps, v.GoldAmount, v.WageAmount, v.ProfitAmount, v.VATAmount, v.Total, v.Notes, userID, shopID(ctx)).
 		Scan(&v.ID, &v.Number, &v.CreatedAt)
 	if err != nil {
 		return v, mapErr(err)
@@ -48,11 +50,11 @@ func (r *InvoiceRepository) Create(ctx context.Context, v model.Invoice, userID 
 // payments against it are checked one at a time.
 func (r *InvoiceRepository) Lock(ctx context.Context, id int64) error {
 	var x int64
-	return mapErr(r.db.QueryRow(ctx, `SELECT id FROM invoices WHERE id = $1 FOR UPDATE`, id).Scan(&x))
+	return mapErr(r.db.QueryRow(ctx, `SELECT id FROM invoices WHERE id = $1 AND shop_id = $2 FOR UPDATE`, id, shopID(ctx)).Scan(&x))
 }
 
 func (r *InvoiceRepository) Get(ctx context.Context, id int64) (model.Invoice, error) {
-	v, err := scanInvoice(r.db.QueryRow(ctx, `SELECT `+invoiceCols+` FROM invoices WHERE id = $1`, id))
+	v, err := scanInvoice(r.db.QueryRow(ctx, `SELECT `+invoiceCols+` FROM invoices WHERE id = $1 AND shop_id = $2`, id, shopID(ctx)))
 	if err != nil {
 		return v, err
 	}
@@ -80,7 +82,7 @@ func (r *InvoiceRepository) Returnable(ctx context.Context, customerID, itemID i
 		`SELECT COALESCE(SUM(CASE v.kind WHEN 'sale' THEN l.weight_mg ELSE -l.weight_mg END), 0),
 		        COALESCE(SUM(CASE v.kind WHEN 'sale' THEN l.quantity ELSE -l.quantity END), 0)
 		 FROM invoice_lines l JOIN invoices v ON v.id = l.invoice_id
-		 WHERE v.customer_id = $1 AND l.item_id = $2 AND v.kind IN ('sale', 'sale_return')`, customerID, itemID).Scan(&weightMg, &qty)
+		 WHERE v.customer_id = $1 AND l.item_id = $2 AND v.shop_id = $3 AND v.kind IN ('sale', 'sale_return')`, customerID, itemID, shopID(ctx)).Scan(&weightMg, &qty)
 	return
 }
 
@@ -94,14 +96,14 @@ type InvoiceFilter struct {
 func (r *InvoiceRepository) List(ctx context.Context, f InvoiceFilter, p model.Page) ([]model.Invoice, int, error) {
 	limit, offset := clampPage(p)
 	const where = `WHERE ($1 = 0 OR customer_id = $1) AND ($2 = '' OR kind = $2)
-		AND ($3::timestamptz IS NULL OR created_at >= $3) AND ($4::timestamptz IS NULL OR created_at < $4)`
+		AND ($3::timestamptz IS NULL OR created_at >= $3) AND ($4::timestamptz IS NULL OR created_at < $4) AND shop_id = $5`
 	var total int
-	if err := r.db.QueryRow(ctx, `SELECT count(*) FROM invoices `+where, f.CustomerID, f.Kind, f.From, f.To).Scan(&total); err != nil {
+	if err := r.db.QueryRow(ctx, `SELECT count(*) FROM invoices `+where, f.CustomerID, f.Kind, f.From, f.To, shopID(ctx)).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	rows, err := r.db.Query(ctx,
-		`SELECT `+invoiceCols+` FROM invoices `+where+` ORDER BY id DESC LIMIT $5 OFFSET $6`,
-		f.CustomerID, f.Kind, f.From, f.To, limit, offset)
+		`SELECT `+invoiceCols+` FROM invoices `+where+` ORDER BY id DESC LIMIT $6 OFFSET $7`,
+		f.CustomerID, f.Kind, f.From, f.To, shopID(ctx), limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}

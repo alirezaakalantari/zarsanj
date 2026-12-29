@@ -20,31 +20,31 @@ func scanItem(row interface{ Scan(...any) error }) (model.Item, error) {
 
 func (r *ItemRepository) Create(ctx context.Context, i model.Item) (model.Item, error) {
 	return scanItem(r.db.QueryRow(ctx,
-		`INSERT INTO items (name, category, karat, weight_mg, wage_type, wage_value, code)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+itemCols,
-		i.Name, i.Category, i.Karat, i.WeightMg, i.WageType, i.WageValue, i.Code))
+		`INSERT INTO items (name, category, karat, weight_mg, wage_type, wage_value, code, shop_id)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+itemCols,
+		i.Name, i.Category, i.Karat, i.WeightMg, i.WageType, i.WageValue, i.Code, shopID(ctx)))
 }
 
 func (r *ItemRepository) Get(ctx context.Context, id int64) (model.Item, error) {
-	return scanItem(r.db.QueryRow(ctx, `SELECT `+itemCols+` FROM items WHERE id = $1`, id))
+	return scanItem(r.db.QueryRow(ctx, `SELECT `+itemCols+` FROM items WHERE id = $1 AND shop_id = $2`, id, shopID(ctx)))
 }
 
 // GetForUpdate locks the row until the surrounding transaction ends. Invoices use it
 // to serialize stock checks per item.
 func (r *ItemRepository) GetForUpdate(ctx context.Context, id int64) (model.Item, error) {
-	return scanItem(r.db.QueryRow(ctx, `SELECT `+itemCols+` FROM items WHERE id = $1 FOR UPDATE`, id))
+	return scanItem(r.db.QueryRow(ctx, `SELECT `+itemCols+` FROM items WHERE id = $1 AND shop_id = $2 FOR UPDATE`, id, shopID(ctx)))
 }
 
 func (r *ItemRepository) Update(ctx context.Context, i model.Item) (model.Item, error) {
 	return scanItem(r.db.QueryRow(ctx,
 		`UPDATE items SET name=$2, category=$3, karat=$4, weight_mg=$5, wage_type=$6, wage_value=$7, code=$8
-		 WHERE id=$1 RETURNING `+itemCols,
-		i.ID, i.Name, i.Category, i.Karat, i.WeightMg, i.WageType, i.WageValue, i.Code))
+		 WHERE id=$1 AND shop_id=$9 RETURNING `+itemCols,
+		i.ID, i.Name, i.Category, i.Karat, i.WeightMg, i.WageType, i.WageValue, i.Code, shopID(ctx)))
 }
 
 // Delete fails with ErrConflict while movements or invoice lines reference the item.
 func (r *ItemRepository) Delete(ctx context.Context, id int64) error {
-	tag, err := r.db.Exec(ctx, `DELETE FROM items WHERE id = $1`, id)
+	tag, err := r.db.Exec(ctx, `DELETE FROM items WHERE id = $1 AND shop_id = $2`, id, shopID(ctx))
 	if err != nil {
 		return mapErr(err)
 	}
@@ -64,14 +64,14 @@ type ItemFilter struct {
 func (r *ItemRepository) List(ctx context.Context, f ItemFilter, p model.Page) ([]model.Item, int, error) {
 	limit, offset := clampPage(p)
 	pat := likePattern(f.Search)
-	const where = `WHERE ($1 = '' OR name ILIKE $2 OR code ILIKE $2) AND ($3 = '' OR category = $3) AND ($4 = 0 OR karat = $4)`
+	const where = `WHERE ($1 = '' OR name ILIKE $2 OR code ILIKE $2) AND ($3 = '' OR category = $3) AND ($4 = 0 OR karat = $4) AND shop_id = $5`
 	var total int
-	if err := r.db.QueryRow(ctx, `SELECT count(*) FROM items `+where, f.Search, pat, f.Category, f.Karat).Scan(&total); err != nil {
+	if err := r.db.QueryRow(ctx, `SELECT count(*) FROM items `+where, f.Search, pat, f.Category, f.Karat, shopID(ctx)).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	rows, err := r.db.Query(ctx,
-		`SELECT `+itemCols+` FROM items `+where+` ORDER BY id DESC LIMIT $5 OFFSET $6`,
-		f.Search, pat, f.Category, f.Karat, limit, offset)
+		`SELECT `+itemCols+` FROM items `+where+` ORDER BY id DESC LIMIT $6 OFFSET $7`,
+		f.Search, pat, f.Category, f.Karat, shopID(ctx), limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}

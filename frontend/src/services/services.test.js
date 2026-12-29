@@ -22,8 +22,10 @@ import {
 } from './jalali';
 import {
   validateCustomerForm,
+  validateExpenseForm,
   validateItemForm,
   validatePaymentForm,
+  validateSignup,
   validateUserForm,
 } from './validators';
 
@@ -124,6 +126,24 @@ describe('validators', () => {
     expect(validateCustomerForm({ name: '', mobile: '123', national_id: '99', kind: 'customer' })).toHaveProperty('name');
     expect(validateCustomerForm({ name: 'علی', mobile: '123', national_id: '99', kind: 'customer' })).toHaveProperty('mobile');
     expect(validateCustomerForm({ name: 'علی', mobile: '', national_id: '99', kind: 'customer' })).toHaveProperty('national_id');
+  });
+
+  it('validates opening balance, credit limit and expenses', () => {
+    const customer = { name: 'علی', mobile: '', national_id: '', kind: 'customer' };
+    expect(validateCustomerForm({ ...customer, opening_amount: '۸۵,۰۰۰', credit_limit: '' })).toEqual({});
+    expect(validateCustomerForm({ ...customer, opening_amount: '-5', credit_limit: '1.5' })).toEqual({
+      opening_amount: expect.any(String),
+      credit_limit: expect.any(String),
+    });
+    expect(validateExpenseForm({ amount: '100', spent_on: '2026-12-28' })).toEqual({});
+    expect(Object.keys(validateExpenseForm({ amount: '0', spent_on: '' }))).toEqual(['amount', 'spent_on']);
+  });
+
+  it('validates signup', () => {
+    const form = { shop_name: 'گالری', name: 'علی', username: 'ali', password: '12345678', password2: '12345678' };
+    expect(validateSignup(form)).toEqual({});
+    expect(Object.keys(validateSignup({ ...form, shop_name: ' ', password2: 'x' }))).toEqual(['shop_name', 'password2']);
+    expect(Object.keys(validateSignup({ ...form, password: '123', password2: '1' }))).toEqual(['password']);
   });
 
   it('validates item, user, and payment forms', () => {

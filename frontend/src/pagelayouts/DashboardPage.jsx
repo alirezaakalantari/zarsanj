@@ -215,14 +215,14 @@ export function DashboardPage() {
 
           <div className="stat-card">
             <span className="stat-label">
-              <span>سود خالص ماه جاری (اجرت + سود)</span>
+              <span>سود خالص این ماه</span>
               <TrendingUp size={15} className="text-success" />
             </span>
-            <span className="stat-value num text-success">
-              {formatRial(plQuery.data?.net_margin || 0)}
+            <span className={`stat-value num ${plQuery.data?.net_profit < 0 ? 'text-danger' : 'text-success'}`}>
+              {formatRial(plQuery.data?.net_profit || 0)}
             </span>
             <span className="stat-meta">
-              فروش طلا: <span className="num">{formatRial(plQuery.data?.sales_gold || 0)}</span>
+              هزینه‌های ماه: <span className="num">{formatRial(plQuery.data?.expenses_total || 0)}</span>
             </span>
           </div>
 

@@ -34,7 +34,16 @@ export function validateUserForm({ name, username, password, role }) {
   return errors;
 }
 
-export function validateCustomerForm({ name, mobile, national_id, kind }) {
+export function validateSignup({ shop_name, name, username, password, password2 }) {
+  const errors = validateUserForm({ name, username, password, role: 'owner' });
+  const shop = String(shop_name || '').trim();
+  if (!shop) errors.shop_name = 'نام فروشگاه الزامی است.';
+  else if (shop.length > 80) errors.shop_name = 'نام فروشگاه حداکثر 80 کاراکتر می‌تواند باشد.';
+  if (!errors.password && password !== password2) errors.password2 = 'تکرار رمز عبور یکسان نیست.';
+  return errors;
+}
+
+export function validateCustomerForm({ name, mobile, national_id, kind, opening_amount, credit_limit }) {
   const errors = {};
   const trimmedName = String(name || '').trim();
   const trimmedMobile = String(mobile || '').trim();
@@ -52,6 +61,17 @@ export function validateCustomerForm({ name, mobile, national_id, kind }) {
   if (kind && kind !== 'customer' && kind !== 'supplier') {
     errors.kind = 'نوع طرف‌حساب نامعتبر است.';
   }
+  for (const [key, value] of Object.entries({ opening_amount, credit_limit })) {
+    if (parseIntegerInput(value || '') === null) errors[key] = 'مبلغ باید عدد صحیح و بدون علامت (ریال) باشد.';
+  }
+  return errors;
+}
+
+export function validateExpenseForm({ amount, spent_on }) {
+  const errors = {};
+  const amt = parseIntegerInput(amount);
+  if (!amt || amt > MAX_PAYMENT) errors.amount = 'مبلغ باید عدد صحیح مثبت (ریال) باشد.';
+  if (!spent_on) errors.spent_on = 'تاریخ هزینه را انتخاب کنید.';
   return errors;
 }
 

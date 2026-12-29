@@ -5,15 +5,23 @@ import { Badge } from '../components/Badge';
 import { DataTable } from '../components/DataTable';
 import { Field } from '../components/Field';
 import { KaratBreakdown } from '../components/KaratBreakdown';
+import { MarketPriceButton } from '../components/MarketPriceButton';
 import { Pagination } from '../components/Pagination';
 import { useAuth } from '../hooks/useAuth';
-import { useCreatePrice, useLatestPrice, usePricesHistory } from '../hooks/usePrices';
+import { useAutoPrice, useCreatePrice, useLatestPrice, usePricesHistory, useSetAutoPrice } from '../hooks/usePrices';
 import { useToast } from '../hooks/useToast';
 import { parseIntegerInput } from '../services/calc';
 import { formatJalaliDateTime, formatRial, localizeErrorMessage } from '../services/format';
+import { isoToJalaliDisplay } from '../services/jalali';
 import { validatePriceForm } from '../services/validators';
 
 const LIMIT = 20;
+
+// The server stores a market price as "tgju.org 2026-12-28": the day the price is from.
+function sourceLabel(source) {
+  const [site, day] = (source || '').split(' ');
+  return day ? `بازار ${isoToJalaliDisplay(day)} (${site})` : 'ثبت دستی';
+}
 
 export function PricesPage() {
   const { isOwner } = useAuth();
@@ -26,6 +34,15 @@ export function PricesPage() {
   const latestQuery = useLatestPrice(true);
   const historyQuery = usePricesHistory({ limit: LIMIT, offset });
   const createMutation = useCreatePrice();
+  const autoQuery = useAutoPrice();
+  const autoMutation = useSetAutoPrice();
+  const isAuto = autoQuery.data?.enabled;
+
+  const setMode = (enabled) =>
+    autoMutation.mutate(enabled, {
+      onSuccess: () => toast.success(enabled ? 'قیمت از این پس خودکار به‌روز می‌شود.' : 'قیمت از این پس فقط دستی عوض می‌شود.'),
+      onError: (err) => toast.error(localizeErrorMessage(err)),
+    });
 
   const previewPrice = parseIntegerInput(priceInput);
   const hasPreview = previewPrice !== null && previewPrice > 0;
@@ -62,7 +79,7 @@ export function PricesPage() {
       key: 'source',
       label: 'منبع',
       render: (row) => (
-        <Badge variant="neutral">{row.source === 'manual' ? 'ثبت دستی' : row.source || 'دستی'}</Badge>
+        <Badge variant="neutral">{sourceLabel(row.source)}</Badge>
       ),
     },
     {
@@ -115,10 +132,41 @@ export function PricesPage() {
         </div>
       </div>
 
+      {isOwner && autoQuery.data && (
+        <div className="card">
+          <div className="card-header">
+            <h2>روش تعیین قیمت</h2>
+            <div role="group" aria-label="روش تعیین قیمت" style={{ display: 'flex', gap: 8 }}>
+              {[
+                { enabled: true, label: 'خودکار' },
+                { enabled: false, label: 'دستی' },
+              ].map(({ enabled, label }) => (
+                <button
+                  key={label}
+                  type="button"
+                  className={`btn btn-sm ${isAuto === enabled ? 'btn-primary' : 'btn-secondary'}`}
+                  aria-pressed={isAuto === enabled}
+                  disabled={autoMutation.isPending}
+                  onClick={() => isAuto !== enabled && setMode(enabled)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <p className="card-body text-sm text-secondary">
+            {isAuto
+              ? 'قیمت بازار چند دقیقه یک‌بار از tgju.org ثبت می‌شود. اگر قیمتی را دستی ثبت کنید، روش به «دستی» تغییر می‌کند.'
+              : 'قیمت فقط با ثبت شما عوض می‌شود. برای برگشت به قیمت بازار، «خودکار» را بزنید.'}
+          </p>
+        </div>
+      )}
+
       {isOwner && (
         <div className="card">
           <div className="card-header">
             <h2>ثبت قیمت جدید (ریال به ازای هر گرم 18 عیار)</h2>
+            <MarketPriceButton className="btn btn-secondary btn-sm" />
           </div>
           <div className="card-body form-stack">
             <form onSubmit={handleSubmit} className="toolbar" noValidate>
@@ -127,7 +175,7 @@ export function PricesPage() {
                 htmlFor="price18-input"
                 required
                 error={inputError}
-                hint="مثال: 98000000"
+                hint="مثال: 247000000"
                 className="search-field"
               >
                 <input
@@ -135,7 +183,7 @@ export function PricesPage() {
                   type="text"
                   inputMode="numeric"
                   className={`input ltr${inputError ? ' has-error' : ''}`}
-                  placeholder="98000000"
+                  placeholder="247000000"
                   value={priceInput}
                   onChange={(e) => {
                     setPriceInput(e.target.value);

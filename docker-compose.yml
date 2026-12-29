@@ -30,6 +30,8 @@ services:
       PORT: "8080"
       VAT_BPS: ${VAT_BPS:-1000}
       CORS_ORIGIN: ${CORS_ORIGIN:-*}
+      MARKET_PRICE_URL: ${MARKET_PRICE_URL:-}
+      MARKET_PRICE_MINUTES: ${MARKET_PRICE_MINUTES:-10}
     ports:
       - "${PORT:-8080}:8080"
     healthcheck:

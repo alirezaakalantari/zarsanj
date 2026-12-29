@@ -53,6 +53,7 @@ export function CustomerDetailPage() {
             </Link>
           );
         }
+        if (row.type === 'opening') return '—';
         return <span className="num text-secondary">پرداخت #{row.ref_id}</span>;
       },
     },
@@ -128,6 +129,15 @@ export function CustomerDetailPage() {
               <div className="detail-meta-item">
                 <span className="detail-meta-label">کد ملی</span>
                 <span className="detail-meta-value num">{customer.national_id || '—'}</span>
+              </div>
+              <div className="detail-meta-item">
+                <span className="detail-meta-label">سقف اعتبار</span>
+                <span className="detail-meta-value num">
+                  {customer.credit_limit > 0 ? formatRial(customer.credit_limit) : 'بدون سقف'}
+                </span>
+                {customer.credit_limit > 0 && balanceRial > customer.credit_limit && (
+                  <Badge variant="danger">بدهی از سقف گذشته است</Badge>
+                )}
               </div>
               <div className="detail-meta-item">
                 <span className="detail-meta-label">آدرس</span>

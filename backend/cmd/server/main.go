@@ -40,10 +40,14 @@ func run(log *slog.Logger) error {
 	}
 	defer pool.Close()
 
+	svc := service.New(pool, service.Config{JWTSecret: cfg.JWTSecret, VATBps: cfg.VATBps, MarketURL: cfg.MarketURL})
+	if cfg.MarketMinutes > 0 {
+		go svc.Prices.KeepUpdated(ctx, log, time.Duration(cfg.MarketMinutes)*time.Minute)
+	}
+
 	srv := &http.Server{
-		Addr: ":" + cfg.Port,
-		Handler: handler.NewRouter(log, repository.NewHealthRepository(pool),
-			service.New(pool, service.Config{JWTSecret: cfg.JWTSecret, VATBps: cfg.VATBps}), cfg.CORSOrigin),
+		Addr:              ":" + cfg.Port,
+		Handler:           handler.NewRouter(log, repository.NewHealthRepository(pool), svc, cfg.CORSOrigin),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

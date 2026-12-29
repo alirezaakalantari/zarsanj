@@ -11,6 +11,7 @@ var (
 	ErrConflict     = errors.New("conflict")
 	ErrUnauthorized = errors.New("unauthorized")
 	ErrForbidden    = errors.New("forbidden")
+	ErrMarket       = errors.New("market price unavailable")
 )
 
 // InvalidError is a bad-input error; its text is safe to show to the client.
@@ -36,6 +37,8 @@ type User struct {
 	Role         string    `json:"role"`
 	Active       bool      `json:"active"`
 	CreatedAt    time.Time `json:"created_at"`
+	ShopID       int64     `json:"-"`
+	ShopName     string    `json:"shop_name"`
 }
 
 const (
@@ -44,15 +47,19 @@ const (
 )
 
 type Customer struct {
-	ID         int64     `json:"id"`
-	Name       string    `json:"name"`
-	Mobile     string    `json:"mobile"`
-	NationalID string    `json:"national_id"`
-	Address    string    `json:"address"`
-	Notes      string    `json:"notes"`
-	Kind       string    `json:"kind"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	Mobile     string `json:"mobile"`
+	NationalID string `json:"national_id"`
+	Address    string `json:"address"`
+	Notes      string `json:"notes"`
+	Kind       string `json:"kind"`
+	// OpeningBalance is what was owed before using this system, with the ledger sign
+	// (positive = they owe us). CreditLimit is the debt to warn at; 0 means no limit.
+	OpeningBalance int64     `json:"opening_balance"`
+	CreditLimit    int64     `json:"credit_limit"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 // Item categories.
@@ -225,7 +232,7 @@ type PaymentInput struct {
 // positive raises what the customer owes us, negative lowers it.
 type LedgerEntry struct {
 	Date        time.Time `json:"date"`
-	Type        string    `json:"type"` // sale, purchase, sale_return, receive, pay, cheque_bounced
+	Type        string    `json:"type"` // opening, sale, purchase, sale_return, receive, pay, cheque_bounced
 	RefID       int64     `json:"ref_id"`
 	Description string    `json:"description"`
 	Amount      int64     `json:"amount"`
@@ -250,6 +257,18 @@ type CustomerBalance struct {
 	Name        string `json:"name"`
 	Mobile      string `json:"mobile"`
 	BalanceRial int64  `json:"balance_rial"`
+}
+
+var ExpenseCategories = []string{"rent", "salary", "utilities", "supplies", "tax", "other"}
+
+// Expense is a running cost of the shop, not tied to a customer or an invoice.
+type Expense struct {
+	ID        int64     `json:"id"`
+	Category  string    `json:"category"`
+	Amount    int64     `json:"amount"`
+	SpentOn   string    `json:"spent_on"` // YYYY-MM-DD
+	Notes     string    `json:"notes"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type Page struct {

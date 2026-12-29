@@ -31,8 +31,10 @@ func NewRouter(log *slog.Logger, db Pinger, svc *service.Services, corsOrigin st
 	mux.HandleFunc("GET /openapi.yaml", openAPISpec)
 
 	mux.HandleFunc("POST /auth/login", a.login)
+	mux.HandleFunc("POST /auth/signup", a.signup)
 	mux.HandleFunc("GET /auth/me", a.authed(a.me))
 	mux.HandleFunc("POST /users", a.ownerOnly(a.createUser))
+	mux.HandleFunc("GET /users", a.ownerOnly(a.listUsers))
 
 	mux.HandleFunc("POST /customers", a.authed(a.createCustomer))
 	mux.HandleFunc("GET /customers", a.authed(a.listCustomers))
@@ -48,6 +50,9 @@ func NewRouter(log *slog.Logger, db Pinger, svc *service.Services, corsOrigin st
 	mux.HandleFunc("DELETE /items/{id}", a.ownerOnly(a.deleteItem))
 
 	mux.HandleFunc("POST /prices", a.ownerOnly(a.createPrice))
+	mux.HandleFunc("POST /prices/market", a.ownerOnly(a.marketPrice))
+	mux.HandleFunc("GET /prices/auto", a.authed(a.autoPrice))
+	mux.HandleFunc("PUT /prices/auto", a.ownerOnly(a.setAutoPrice))
 	mux.HandleFunc("GET /prices", a.authed(a.priceHistory))
 	mux.HandleFunc("GET /prices/latest", a.authed(a.latestPrice))
 
@@ -63,6 +68,10 @@ func NewRouter(log *slog.Logger, db Pinger, svc *service.Services, corsOrigin st
 	mux.HandleFunc("GET /payments", a.authed(a.listPayments))
 	mux.HandleFunc("GET /payments/{id}", a.authed(a.getPayment))
 	mux.HandleFunc("POST /payments/{id}/cheque", a.ownerOnly(a.settleCheque))
+
+	mux.HandleFunc("POST /expenses", a.ownerOnly(a.createExpense))
+	mux.HandleFunc("GET /expenses", a.ownerOnly(a.listExpenses))
+	mux.HandleFunc("DELETE /expenses/{id}", a.ownerOnly(a.deleteExpense))
 
 	mux.HandleFunc("GET /ledger/totals", a.ownerOnly(a.ledgerTotals))
 

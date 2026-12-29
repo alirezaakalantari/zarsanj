@@ -45,6 +45,9 @@ func fail(log *slog.Logger, w http.ResponseWriter, r *http.Request, err error) {
 		WriteError(w, http.StatusUnauthorized, "unauthorized", "invalid or missing credentials")
 	case errors.Is(err, model.ErrForbidden):
 		WriteError(w, http.StatusForbidden, "forbidden", "you do not have permission for this action")
+	case errors.Is(err, model.ErrMarket):
+		log.Warn("market price", "request_id", RequestIDFrom(r.Context()), "err", err)
+		WriteError(w, http.StatusBadGateway, "market_unavailable", "market price is unavailable")
 	default:
 		log.Error("request failed", "request_id", RequestIDFrom(r.Context()), "err", err)
 		WriteError(w, http.StatusInternalServerError, "internal_error", "internal server error")

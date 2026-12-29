@@ -14,6 +14,7 @@ import { DataTable } from '../components/DataTable';
 import { Field } from '../components/Field';
 import { Modal } from '../components/Modal';
 import { SkeletonDetailCard } from '../components/Skeleton';
+import { useAuth } from '../hooks/useAuth';
 import { useInvoice } from '../hooks/useInvoices';
 import { useCustomerLookup, useItemLookup } from '../hooks/useLookups';
 import { useCreatePayment, usePaymentsList } from '../hooks/usePayments';
@@ -31,6 +32,7 @@ import {
 import { validatePaymentForm } from '../services/validators';
 
 export function InvoiceDetailPage() {
+  const { user } = useAuth();
   const { id } = useParams();
   const toast = useToast();
 
@@ -263,7 +265,7 @@ export function InvoiceDetailPage() {
       ) : invoice ? (
         <>
           <div className="print-only" style={{ marginBottom: 16 }}>
-            <h1 style={{ fontSize: '1.3rem' }}>زرسنج — فاکتور {INVOICE_KIND_LABELS[invoice.kind]}</h1>
+            <h1 style={{ fontSize: '1.3rem' }}>{user?.shop_name || 'زرسنج'} — فاکتور {INVOICE_KIND_LABELS[invoice.kind]}</h1>
             <p className="text-sm text-secondary num">شماره #{invoice.number}</p>
           </div>
 

@@ -37,6 +37,7 @@ func inTx(ctx context.Context, db DB, fn func(tx pgx.Tx) error) error {
 type Config struct {
 	JWTSecret string
 	VATBps    int64
+	MarketURL string // where PriceService.Market reads the current price
 }
 
 // Services bundles every service so the handler layer takes one value.
@@ -50,10 +51,11 @@ type Services struct {
 	Payments  *PaymentService
 	Ledger    *LedgerService
 	Reports   *ReportService
+	Expenses  *ExpenseService
 }
 
 func New(db DB, cfg Config) *Services {
-	prices := NewPriceService(db)
+	prices := NewPriceService(db, cfg.MarketURL)
 	return &Services{
 		Auth:      NewAuthService(db, cfg.JWTSecret),
 		Customers: NewCustomerService(db),
@@ -64,6 +66,7 @@ func New(db DB, cfg Config) *Services {
 		Payments:  NewPaymentService(db),
 		Ledger:    NewLedgerService(db),
 		Reports:   NewReportService(db),
+		Expenses:  NewExpenseService(db),
 	}
 }
 
