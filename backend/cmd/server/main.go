@@ -46,8 +46,8 @@ func run(log *slog.Logger) error {
 	}
 
 	srv := &http.Server{
-		Addr: ":" + cfg.Port,
-		Handler: handler.NewRouter(log, repository.NewHealthRepository(pool), svc, cfg.CORSOrigin),
+		Addr:              ":" + cfg.Port,
+		Handler:           handler.NewRouter(log, repository.NewHealthRepository(pool), svc, cfg.CORSOrigin),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
