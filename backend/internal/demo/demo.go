@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/alirezaakalantari/zarsanj/backend/internal/model"
+	"github.com/alirezaakalantari/zarsanj/backend/internal/repository"
 	"github.com/alirezaakalantari/zarsanj/backend/internal/service"
 	"github.com/jackc/pgx/v5"
 )
@@ -36,7 +37,7 @@ type seeder struct {
 	now    time.Time
 }
 
-// Seed runs in one transaction through the normal services, so totals, stock and
+// Seed fills the first shop. It runs in one transaction through the normal services, so totals, stock and
 // balances obey the same rules as real use; only the dates are moved into the past.
 func Seed(ctx context.Context, db service.DB, cfg service.Config, cashierPassword string) error {
 	tx, err := db.Begin(ctx)
@@ -52,6 +53,14 @@ func Seed(ctx context.Context, db service.DB, cfg service.Config, cashierPasswor
 	if used {
 		return ErrNotEmpty
 	}
+	var shop int64
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(min(id), 0) FROM shops`).Scan(&shop); err != nil {
+		return err
+	}
+	if shop == 0 {
+		return errors.New("no shop yet; run seed-admin first")
+	}
+	ctx = repository.WithShop(ctx, shop)
 	svc := service.New(tx, cfg)
 	cashier, err := svc.Auth.CreateUser(ctx, "سارا محمدی", "cashier", cashierPassword, model.RoleCashier)
 	if err != nil {
@@ -60,6 +69,10 @@ func Seed(ctx context.Context, db service.DB, cfg service.Config, cashierPasswor
 	// Fixed seed: every presentation shows the same shop.
 	s := &seeder{ctx: ctx, tx: tx, svc: svc, rng: rand.New(rand.NewSource(1405)), userID: cashier.ID, now: time.Now().In(service.Tehran)}
 	if err := s.run(); err != nil {
+		return err
+	}
+	// End on the real price of today; without internet the made-up one stays.
+	if err := svc.Prices.SetAuto(ctx, true); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -123,7 +136,7 @@ func (s *seeder) run() error {
 		}
 	}
 
-	price, cheque := int64(150_000_000), 0
+	price, cheque := int64(240_500_000), 0
 	for d := days; d >= 1; d-- {
 		if d%3 == 1 { // d = 1 included, so the latest price is yesterday's
 			price += int64(s.rng.Intn(28)-10) * 100_000
@@ -200,6 +213,43 @@ func (s *seeder) run() error {
 		cheque++
 		if err := s.cheque(inv, inv.Total, inv.CreatedAt.Add(5*time.Minute), -dueInDays, cheque); err != nil {
 			return err
+		}
+	}
+	return s.terms(buyers)
+}
+
+// terms adds old debts, credit limits and the running costs of the shop. No random
+// numbers here, so the trades above stay the same.
+func (s *seeder) terms(buyers []int64) error {
+	for i, t := range []struct{ opening, limit int64 }{
+		{85_000_000, 4_800_000_000}, // مریم احمدی
+		{0, 2_300_000_000},          // رضا کریمی: one more ring goes over the limit
+		{0, 4_000_000_000},          // زهرا موسوی
+		{-40_000_000, 0},            // حسین رحیمی: we owed them
+	} {
+		c, err := s.svc.Customers.Get(s.ctx, buyers[i])
+		if err != nil {
+			return err
+		}
+		if _, err := s.svc.Customers.Update(s.ctx, c, &t.opening, &t.limit); err != nil {
+			return err
+		}
+	}
+	for _, e := range []struct {
+		category, notes string
+		amount          int64
+		daysAgo         []int
+	}{
+		{"rent", "اجاره مغازه", 650_000_000, []int{95, 65, 35, 5}},
+		{"salary", "حقوق فروشنده", 280_000_000, []int{98, 68, 38, 8}},
+		{"utilities", "برق، آب و اینترنت", 24_000_000, []int{90, 60, 30, 3}},
+		{"supplies", "جعبه و کیف بسته‌بندی", 31_000_000, []int{72, 20}},
+	} {
+		for _, d := range e.daysAgo {
+			if _, err := s.svc.Expenses.Create(s.ctx, model.Expense{Category: e.category, Amount: e.amount,
+				SpentOn: s.now.AddDate(0, 0, -d).Format(time.DateOnly), Notes: e.notes}, s.userID); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

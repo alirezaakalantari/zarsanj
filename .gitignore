@@ -17,6 +17,9 @@ config.local.*
 # graphify output
 graphify-out/
 
+# Kept data of `npm run app`
+/.data/
+
 # Frontend
 node_modules/
 dist/

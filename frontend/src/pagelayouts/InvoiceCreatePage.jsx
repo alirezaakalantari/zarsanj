@@ -4,6 +4,7 @@ import { ArrowRight, Plus, Search, Trash2 } from 'lucide-react';
 import { Alert } from '../components/Alert';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Field } from '../components/Field';
+import { useCustomerLedger } from '../hooks/useCustomers';
 import { useStockList } from '../hooks/useInventory';
 import { useCreateInvoice } from '../hooks/useInvoices';
 import { useCustomerLookup, useItemLookup } from '../hooks/useLookups';
@@ -52,6 +53,7 @@ export function InvoiceCreatePage() {
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   const { customers } = useCustomerLookup(true);
+  const ledgerQuery = useCustomerLedger(customerId);
   const { items, byId: itemsById } = useItemLookup(true);
   const stockQuery = useStockList({});
   const priceQuery = useLatestPrice(true);
@@ -218,16 +220,16 @@ export function InvoiceCreatePage() {
       kind,
       customer_id: Number(customerId),
       notes: notes.trim(),
-      lines: lines.map((l) => {
+      lines: lines.map((l, i) => {
         const customMg = l.weight_grams.trim() ? parseGramsToMg(l.weight_grams) : 0;
-        const overridePrice = l.unit_price.trim() ? parseIntegerInput(l.unit_price) : 0;
         const profitBps = kind === 'purchase' ? 0 : parsePercentToBps(l.profit_percent || '0') || 0;
         return {
           item_id: Number(l.item_id),
           quantity: parseIntegerInput(l.quantity) || 1,
           weight_mg: customMg || 0,
           profit_bps: profitBps,
-          unit_price: overridePrice || 0,
+          // The rate on the screen, so an automatic price change cannot alter the total.
+          unit_price: computed.previews[i].unitPrice,
         };
       }),
     };
@@ -244,6 +246,13 @@ export function InvoiceCreatePage() {
   };
 
   const selectedCustomer = customers.find((c) => String(c.id) === String(customerId));
+  // A warning, not a block: the sale may be paid in full right after the invoice.
+  const creditLimit = selectedCustomer?.credit_limit || 0;
+  const debtAfter = (ledgerQuery.data?.balance_rial || 0) + computed.grandTotal;
+  const creditWarning =
+    kind === 'sale' && ledgerQuery.data && computed.grandTotal > 0 && creditLimit > 0 && debtAfter > creditLimit
+      ? `بدهی «${selectedCustomer.name}» با این فاکتور به ${formatRial(debtAfter)} می‌رسد و از سقف اعتبار او (${formatRial(creditLimit)}) بیشتر می‌شود. پیش از تحویل کالا، پرداخت بگیرید.`
+      : '';
 
   return (
     <>
@@ -271,6 +280,8 @@ export function InvoiceCreatePage() {
             </div>
           </Alert>
         )}
+
+        {creditWarning && <Alert variant="warning">{creditWarning}</Alert>}
 
         <div className="card">
           <div className="card-header">
@@ -545,6 +556,11 @@ export function InvoiceCreatePage() {
               <span>مبلغ کل (تخمینی)</span>
               <span className="num text-gold">{formatRial(computed.grandTotal)}</span>
             </div>
+            {creditWarning && (
+              <div className="summary-row">
+                <span className="text-danger">این فروش از سقف اعتبار مشتری می‌گذرد.</span>
+              </div>
+            )}
           </div>
         }
         confirmLabel="تأیید و ثبت نهایی"

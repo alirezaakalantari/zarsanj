@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  Receipt,
   Scale,
   UserPlus,
   Users,
@@ -16,11 +17,13 @@ import {
   X,
 } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
+import { MarketPriceButton } from '../components/MarketPriceButton';
 import { SkeletonLine } from '../components/Skeleton';
 import { useAuth } from '../hooks/useAuth';
 import { useLatestPrice } from '../hooks/usePrices';
 import { useHealth } from '../hooks/useReports';
-import { formatRial, ROLE_LABELS } from '../services/format';
+import { formatJalaliDate, formatRial, ROLE_LABELS } from '../services/format';
+import { todayTehranISO } from '../services/jalali';
 
 const PAGE_TITLES = [
   { match: (p) => p === '/', title: 'داشبورد' },
@@ -35,7 +38,8 @@ const PAGE_TITLES = [
   { match: (p) => p === '/payments', title: 'دریافت و پرداخت' },
   { match: (p) => p === '/balances', title: 'بدهکاران و بستانکاران' },
   { match: (p) => p === '/reports', title: 'گزارش‌ها' },
-  { match: (p) => p === '/users', title: 'افزودن کاربر' },
+  { match: (p) => p === '/expenses', title: 'هزینه‌های مغازه' },
+  { match: (p) => p === '/users', title: 'کاربران' },
 ];
 
 export function AppLayout() {
@@ -49,6 +53,7 @@ export function AppLayout() {
     PAGE_TITLES.find((entry) => entry.match(location.pathname))?.title || 'زرسنج';
 
   const noPriceRecorded = priceQuery.isError && priceQuery.error?.status === 404;
+  const oldPrice = priceQuery.data && todayTehranISO(new Date(priceQuery.data.created_at)) < todayTehranISO();
   const healthOk = healthQuery.data?.status === 'ok' && healthQuery.data?.database === 'ok';
   const healthDown = healthQuery.isError || healthQuery.data?.database === 'down';
 
@@ -65,7 +70,8 @@ export function AppLayout() {
   const ownerItems = [
     { to: '/balances', label: 'بدهکاران و بستانکاران', icon: Scale },
     { to: '/reports', label: 'گزارش‌ها', icon: BarChart3 },
-    { to: '/users', label: 'افزودن کاربر', icon: UserPlus },
+    { to: '/expenses', label: 'هزینه‌های مغازه', icon: Receipt },
+    { to: '/users', label: 'کاربران', icon: UserPlus },
   ];
 
   const closeDrawer = () => setDrawerOpen(false);
@@ -81,7 +87,7 @@ export function AppLayout() {
             <BrandLogo size={34} />
             <div className="brand-title">
               <span className="brand-name">زرسنج</span>
-              <span className="brand-subtitle">حسابداری طلافروشی</span>
+              <span className="brand-subtitle">{user?.shop_name || 'حسابداری طلافروشی'}</span>
             </div>
           </Link>
           <button
@@ -196,15 +202,20 @@ export function AppLayout() {
           </div>
         </header>
 
-        {noPriceRecorded && (
+        {(noPriceRecorded || oldPrice) && (
           <div className="banner-strip no-print" role="status">
             <span>
-              هنوز قیمت روز طلای 18 عیار ثبت نشده است؛ برای صدور فاکتور و پرداخت طلایی ابتدا قیمت را ثبت کنید.
+              {oldPrice
+                ? `قیمت طلا مربوط به ${formatJalaliDate(priceQuery.data.created_at)} است؛ پیش از صدور فاکتور آن را به‌روز کنید.`
+                : 'هنوز قیمت روز طلای 18 عیار ثبت نشده است؛ برای صدور فاکتور و پرداخت طلایی ابتدا قیمت را ثبت کنید.'}
             </span>
             {isOwner ? (
-              <Link to="/prices" className="btn btn-primary btn-sm">
-                ثبت قیمت روز
-              </Link>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <MarketPriceButton className="btn btn-primary btn-sm" />
+                <Link to="/prices" className="btn btn-secondary btn-sm">
+                  ثبت دستی
+                </Link>
+              </div>
             ) : (
               <span className="text-xs fw-600">لطفاً از مدیر فروشگاه بخواهید قیمت را ثبت کند.</span>
             )}

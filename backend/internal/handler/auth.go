@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/alirezaakalantari/zarsanj/backend/internal/model"
+	"github.com/alirezaakalantari/zarsanj/backend/internal/repository"
 	"github.com/alirezaakalantari/zarsanj/backend/internal/service"
 )
 
@@ -33,7 +34,8 @@ func (a *API) authed(h http.HandlerFunc, roles ...string) http.HandlerFunc {
 			fail(a.log, w, r, model.ErrForbidden)
 			return
 		}
-		h(w, r.WithContext(context.WithValue(r.Context(), claimsKey{}, c)))
+		ctx := repository.WithShop(r.Context(), c.ShopID)
+		h(w, r.WithContext(context.WithValue(ctx, claimsKey{}, c)))
 	}
 }
 
@@ -64,6 +66,25 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, map[string]any{"token": tok, "token_type": "Bearer", "user": u})
 }
 
+func (a *API) signup(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ShopName string `json:"shop_name"`
+		Name     string `json:"name"`
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	tok, u, err := a.svc.Auth.Signup(r.Context(), in.ShopName, in.Name, in.Username, in.Password)
+	if err != nil {
+		fail(a.log, w, r, err)
+		return
+	}
+	a.svc.Prices.Wake()
+	WriteJSON(w, http.StatusCreated, map[string]any{"token": tok, "token_type": "Bearer", "user": u})
+}
+
 func (a *API) me(w http.ResponseWriter, r *http.Request) {
 	u, err := a.svc.Auth.Me(r.Context(), claimsFrom(r.Context()).UserID)
 	if err != nil {
@@ -89,4 +110,13 @@ func (a *API) createUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	WriteJSON(w, http.StatusCreated, u)
+}
+
+func (a *API) listUsers(w http.ResponseWriter, r *http.Request) {
+	list, err := a.svc.Auth.Users(r.Context())
+	if err != nil {
+		fail(a.log, w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": list})
 }

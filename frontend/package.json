@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "local": "node e2e/run.mjs --serve",
+    "app": "node e2e/run.mjs --serve --demo --keep",
     "demo": "node e2e/run.mjs --serve --demo",
     "test:e2e": "node e2e/run.mjs"
   },

@@ -21,6 +21,7 @@ export const queryKeys = {
   prices: {
     all: ['prices'],
     latest: ['prices', 'latest'],
+    auto: ['prices', 'auto'],
     history: (params) => ['prices', 'history', params],
   },
   inventory: {
@@ -40,6 +41,11 @@ export const queryKeys = {
     list: (params) => ['payments', 'list', params],
     detail: (id) => ['payments', 'detail', String(id)],
   },
+  expenses: {
+    all: ['expenses'],
+    list: (params) => ['expenses', 'list', params],
+  },
+  users: ['users'],
   ledger: {
     totals: ['ledger', 'totals'],
   },

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/alirezaakalantari/zarsanj/backend/internal/demo"
+	"github.com/alirezaakalantari/zarsanj/backend/internal/model"
 	"github.com/alirezaakalantari/zarsanj/backend/internal/platform/postgres"
 	"github.com/alirezaakalantari/zarsanj/backend/internal/repository"
 	"github.com/alirezaakalantari/zarsanj/backend/internal/service"
@@ -22,9 +23,15 @@ import (
 // These tests run the whole stack (handlers, services, repositories) against a real
 // PostgreSQL database. Set TEST_DB_URL to a throwaway database; its tables are emptied.
 
+var (
+	marketBody  string
+	marketCalls int
+)
+
 type testEnv struct {
-	t *testing.T
-	h http.Handler
+	svc *service.Services
+	t   *testing.T
+	h   http.Handler
 }
 
 func newEnv(t *testing.T) *testEnv {
@@ -42,16 +49,29 @@ func newEnv(t *testing.T) *testEnv {
 	if err := postgres.Migrate(ctx, pool, "up"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `TRUNCATE users, customers, items, gold_prices, inventory_movements, invoices, invoice_lines, payments RESTART IDENTITY CASCADE; ALTER SEQUENCE invoice_number_seq RESTART`); err != nil {
+	if _, err := pool.Exec(ctx, `TRUNCATE shops, users, customers, items, gold_prices, inventory_movements, invoices, invoice_lines, payments, expenses RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatal(err)
 	}
-	svc := service.New(pool, service.Config{JWTSecret: "test-secret-0123456789", VATBps: 1000})
-	for _, u := range [][3]string{{"owner", "owner-pass-1", "owner"}, {"cashier", "cashier-pass-1", "cashier"}} {
-		if _, err := svc.Auth.CreateUser(ctx, u[0], u[0], u[1], u[2]); err != nil {
-			t.Fatal(err)
+	// Stands in for tgju.org; tests must not depend on the internet.
+	market := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if marketCalls++; marketCalls == 1 || r.URL.Query().Get("_") == "" { // first call dropped, cached answers refused
+			w.WriteHeader(http.StatusBadGateway)
+			return
 		}
+		_, _ = w.Write([]byte(marketBody))
+	}))
+	t.Cleanup(market.Close)
+	marketCalls = 0
+	marketBody = `{"data":[["246,285,000","245,037,000","247,714,000","247,047,000","745000","0.3%","2026/12/28","1405/10/07"]]}`
+	svc := service.New(pool, service.Config{JWTSecret: "test-secret-0123456789", VATBps: 1000, MarketURL: market.URL})
+	_, owner, err := svc.Auth.Signup(ctx, "shop one", "owner", "owner", "owner-pass-1")
+	if err != nil {
+		t.Fatal(err)
 	}
-	return &testEnv{t: t, h: NewRouter(discard, repository.NewHealthRepository(pool), svc, "*")}
+	if _, err := svc.Auth.CreateUser(repository.WithShop(ctx, owner.ShopID), "cashier", "cashier", "cashier-pass-1", "cashier"); err != nil {
+		t.Fatal(err)
+	}
+	return &testEnv{svc: svc, t: t, h: NewRouter(discard, repository.NewHealthRepository(pool), svc, "*")}
 }
 
 // call sends a JSON request and decodes the JSON response into a map.
@@ -111,6 +131,16 @@ func TestAuthAndRoles(t *testing.T) {
 	e.want(403, "POST", "/users", cashier, map[string]string{})
 	e.want(201, "POST", "/users", owner, map[string]string{"name": "n", "username": "second", "password": "password-2", "role": "cashier"})
 	e.want(400, "POST", "/users", owner, map[string]string{"name": "n", "username": "second", "password": "password-2", "role": "cashier"}) // duplicate
+	e.want(403, "GET", "/users", cashier, nil)
+	users := e.want(200, "GET", "/users", owner, nil)["data"].([]any)
+	if len(users) != 3 {
+		t.Fatalf("users = %v", users)
+	}
+	for _, u := range users {
+		if _, leaked := u.(map[string]any)["password_hash"]; leaked {
+			t.Fatal("password hash leaked")
+		}
+	}
 }
 
 func TestCustomersCRUD(t *testing.T) {
@@ -316,8 +346,8 @@ func TestSalesReportGroupsByTehranDay(t *testing.T) {
 	}
 	defer pool.Close()
 	if _, err := pool.Exec(context.Background(),
-		`INSERT INTO invoices (kind, customer_id, vat_bps, gold_amount, wage_amount, profit_amount, vat_amount, total, created_at)
-		 VALUES ('sale', $1, 0, 100, 0, 0, 0, 100, '2026-12-01 00:30:00+03:30')`, num(cust, "id")); err != nil {
+		`INSERT INTO invoices (kind, customer_id, vat_bps, gold_amount, wage_amount, profit_amount, vat_amount, total, created_at, shop_id, number)
+		 VALUES ('sale', $1, 0, 100, 0, 0, 0, 100, '2026-12-01 00:30:00+03:30', 1, 1)`, num(cust, "id")); err != nil {
 		t.Fatal(err)
 	}
 	for _, group := range []string{"day", "month"} {
@@ -400,6 +430,87 @@ func TestCheques(t *testing.T) {
 	e.want(400, "POST", settle(cash), owner, map[string]string{"status": "cleared"})
 }
 
+func TestExpenses(t *testing.T) {
+	e := newEnv(t)
+	owner, cashier := e.login("owner", "owner-pass-1"), e.login("cashier", "cashier-pass-1")
+	body := func(category string, amount int64, day string) map[string]any {
+		return map[string]any{"category": category, "amount": amount, "spent_on": day, "notes": "x"}
+	}
+	e.want(403, "POST", "/expenses", cashier, body("rent", 100, "2026-12-01"))
+	e.want(403, "GET", "/expenses", cashier, nil)
+	e.want(400, "POST", "/expenses", owner, body("party", 100, "2026-12-01"))
+	e.want(400, "POST", "/expenses", owner, body("rent", 0, "2026-12-01"))
+	e.want(400, "POST", "/expenses", owner, body("rent", 100, "2026-02-31"))
+	first := e.want(201, "POST", "/expenses", owner, body("rent", 100, "2026-12-01"))
+	if first["spent_on"] != "2026-12-01" {
+		t.Fatalf("expense = %v", first)
+	}
+	e.want(201, "POST", "/expenses", owner, body("salary", 20, "2026-12-31"))
+	e.want(201, "POST", "/expenses", owner, body("other", 3, "2027-01-01"))
+
+	// Both ends of the range count, in Tehran days.
+	const december = "?from=2026-12-01&to=2026-12-31"
+	list := e.want(200, "GET", "/expenses"+december, owner, nil)
+	if num(list, "total") != 2 || list["data"].([]any)[0].(map[string]any)["category"] != "salary" {
+		t.Fatalf("december expenses = %v", list)
+	}
+	if l := e.want(200, "GET", "/expenses", owner, nil); num(l, "total") != 3 {
+		t.Fatalf("all expenses = %v", l)
+	}
+	pl := e.want(200, "GET", "/reports/profit-loss"+december, owner, nil)
+	if num(pl, "expenses_total") != 120 || num(pl, "net_margin") != 0 || num(pl, "net_profit") != -120 {
+		t.Fatalf("profit-loss = %v", pl)
+	}
+
+	path := "/expenses/" + strconv.FormatInt(num(first, "id"), 10)
+	e.want(403, "DELETE", path, cashier, nil)
+	e.want(204, "DELETE", path, owner, nil)
+	e.want(404, "DELETE", path, owner, nil)
+	if pl := e.want(200, "GET", "/reports/profit-loss"+december, owner, nil); num(pl, "net_profit") != -20 {
+		t.Fatalf("profit-loss after delete = %v", pl)
+	}
+}
+
+func TestOpeningBalanceAndCreditLimit(t *testing.T) {
+	e := newEnv(t)
+	owner, cashier := e.login("owner", "owner-pass-1"), e.login("cashier", "cashier-pass-1")
+	e.want(403, "POST", "/customers", cashier, map[string]any{"name": "x", "opening_balance": 1})
+	e.want(403, "POST", "/customers", cashier, map[string]any{"name": "x", "credit_limit": 1})
+	e.want(400, "POST", "/customers", owner, map[string]any{"name": "x", "credit_limit": -1})
+	e.want(400, "POST", "/customers", owner, map[string]any{"name": "x", "opening_balance": int64(10_000_000_000_000_001)})
+	debtor := e.want(201, "POST", "/customers", owner, map[string]any{"name": "بدهکار", "opening_balance": 700, "credit_limit": 1000})
+	e.want(201, "POST", "/customers", owner, map[string]any{"name": "بستانکار", "opening_balance": -300})
+	path := "/customers/" + strconv.FormatInt(num(debtor, "id"), 10)
+
+	// A payment dated before the customer was added still comes after the opening row.
+	e.want(201, "POST", "/payments", cashier, map[string]any{"customer_id": num(debtor, "id"), "direction": "receive",
+		"method": "cash", "amount": 200, "paid_at": "2020-01-01T12:00:00Z"})
+	led := e.want(200, "GET", path+"/ledger", cashier, nil)
+	rows := led["entries"].([]any)
+	if num(led, "balance_rial") != 500 || len(rows) != 2 || rows[0].(map[string]any)["type"] != "opening" {
+		t.Fatalf("ledger = %v", led)
+	}
+	if tot := e.want(200, "GET", "/ledger/totals", owner, nil); num(tot, "total_debt") != 500 || num(tot, "total_credit") != 300 {
+		t.Fatalf("totals = %v", tot)
+	}
+
+	// A cashier can fix a phone number, but not touch or lose the money terms.
+	e.want(403, "PUT", path, cashier, map[string]any{"name": "بدهکار", "credit_limit": 5000})
+	if c := e.want(200, "PUT", path, cashier, map[string]any{"name": "بدهکار", "mobile": "09121234567"}); num(c, "opening_balance") != 700 || num(c, "credit_limit") != 1000 {
+		t.Fatalf("cashier edit changed the terms: %v", c)
+	}
+	if c := e.want(200, "PUT", path, owner, map[string]any{"name": "بدهکار", "opening_balance": 0, "credit_limit": 0}); num(c, "opening_balance") != 0 || num(c, "credit_limit") != 0 {
+		t.Fatalf("owner edit: %v", c)
+	}
+
+	// Deleting a customer must not erase an old debt.
+	other := e.want(201, "POST", "/customers", owner, map[string]any{"name": "حذف", "opening_balance": 5})
+	otherPath := "/customers/" + strconv.FormatInt(num(other, "id"), 10)
+	e.want(409, "DELETE", otherPath, owner, nil)
+	e.want(200, "PUT", otherPath, owner, map[string]any{"name": "حذف", "opening_balance": 0})
+	e.want(204, "DELETE", otherPath, owner, nil)
+}
+
 func TestDemoData(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -434,6 +545,10 @@ func TestDemoData(t *testing.T) {
 	if l := e.want(200, "GET", "/payments?cheque_status=bounced", owner, nil); num(l, "total") < 1 {
 		t.Fatalf("bounced cheques: %v", l)
 	}
+	pl := e.want(200, "GET", "/reports/profit-loss?from="+day(-120)+"&to="+day(0), owner, nil)
+	if num(pl, "expenses_total") <= 0 || num(pl, "net_profit") <= 0 {
+		t.Fatalf("the demo shop must have costs and still make a profit: %v", pl)
+	}
 	for _, table := range []string{"invoices", "payments", "gold_prices", "inventory_movements"} {
 		var today int
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM `+table+` WHERE created_at > now() - interval '1 minute'`).Scan(&today); err != nil {
@@ -442,5 +557,206 @@ func TestDemoData(t *testing.T) {
 		if today != 0 {
 			t.Fatalf("%d rows of %s were not moved into the past", today, table)
 		}
+	}
+}
+
+func TestSignupAndShopsAreSeparate(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	pool, err := postgres.Connect(ctx, os.Getenv("TEST_DB_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(ctx, `DELETE FROM users WHERE username = 'cashier'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := demo.Seed(ctx, pool, service.Config{JWTSecret: "test-secret-0123456789", VATBps: 1000}, "cashier-pass-1"); err != nil {
+		t.Fatal(err)
+	}
+
+	form := map[string]string{"shop_name": "shop two", "name": "Two", "username": "Second", "password": "password-2"}
+	with := func(key, value string) map[string]string {
+		out := map[string]string{}
+		for k, v := range form {
+			out[k] = v
+		}
+		out[key] = value
+		return out
+	}
+	e.want(400, "POST", "/auth/signup", "", with("shop_name", " "))
+	e.want(400, "POST", "/auth/signup", "", with("password", "short"))
+	e.want(400, "POST", "/auth/signup", "", with("username", "owner")) // taken in another shop
+	out := e.want(201, "POST", "/auth/signup", "", form)
+	user := out["user"].(map[string]any)
+	if user["role"] != "owner" || user["shop_name"] != "shop two" || user["username"] != "second" {
+		t.Fatalf("user = %v", user)
+	}
+	var shops int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM shops`).Scan(&shops); err != nil || shops != 2 {
+		t.Fatalf("shops = %d (%v): a refused signup must leave nothing behind", shops, err)
+	}
+	one, two := e.login("owner", "owner-pass-1"), out["token"].(string)
+
+	// The new shop starts empty, although shop one is full.
+	for _, path := range []string{"/customers", "/items", "/prices", "/inventory/movements", "/invoices", "/payments", "/expenses"} {
+		if l := e.want(200, "GET", path, one, nil); num(l, "total") == 0 {
+			t.Fatalf("shop one: %s is empty, the test proves nothing", path)
+		}
+		if l := e.want(200, "GET", path, two, nil); num(l, "total") != 0 || len(l["data"].([]any)) != 0 {
+			t.Fatalf("shop two sees %s of shop one: %v", path, l)
+		}
+	}
+	e.want(404, "GET", "/prices/latest", two, nil)
+	if l := e.want(200, "GET", "/inventory", two, nil)["data"].([]any); len(l) != 0 {
+		t.Fatalf("inventory = %v", l)
+	}
+	if l := e.want(200, "GET", "/users", two, nil)["data"].([]any); len(l) != 1 {
+		t.Fatalf("users = %v", l)
+	}
+	if l := e.want(200, "GET", "/reports/inventory", two, nil); num(l, "total_weight_mg") != 0 {
+		t.Fatalf("stock report = %v", l)
+	}
+	for _, path := range []string{"/ledger/totals", "/reports/balances"} {
+		if l := e.want(200, "GET", path, two, nil); num(l, "total_debt") != 0 || num(l, "total_credit") != 0 {
+			t.Fatalf("%s = %v", path, l)
+		}
+	}
+	now := time.Now().In(service.Tehran)
+	span := "?from=" + now.AddDate(0, 0, -200).Format(time.DateOnly) + "&to=" + now.Format(time.DateOnly)
+	if l := e.want(200, "GET", "/reports/sales"+span, two, nil)["data"].([]any); len(l) != 0 {
+		t.Fatalf("sales = %v", l)
+	}
+	for key, v := range e.want(200, "GET", "/reports/profit-loss"+span, two, nil) {
+		if v.(float64) != 0 {
+			t.Fatalf("profit-loss %s = %v", key, v)
+		}
+	}
+
+	// Knowing an id of the other shop does not help.
+	var cheque int64
+	if err := pool.QueryRow(ctx, `SELECT id FROM payments WHERE cheque_status = 'pending' LIMIT 1`).Scan(&cheque); err != nil {
+		t.Fatal(err)
+	}
+	customer := map[string]string{"name": "stolen", "kind": "customer"}
+	item := map[string]any{"name": "ring", "category": "jewelry", "karat": 18, "weight_mg": 1000, "code": "R-101"}
+	for _, path := range []string{"/customers/1", "/customers/1/ledger", "/items/1", "/invoices/1", "/payments/1"} {
+		e.want(200, "GET", path, one, nil)
+		e.want(404, "GET", path, two, nil)
+	}
+	e.want(404, "PUT", "/customers/1", two, customer)
+	e.want(404, "PUT", "/items/1", two, item)
+	for _, path := range []string{"/customers/1", "/items/1", "/expenses/1"} {
+		e.want(404, "DELETE", path, two, nil)
+	}
+	e.want(404, "POST", "/payments/"+strconv.FormatInt(cheque, 10)+"/cheque", two, map[string]string{"status": "cleared"})
+	e.want(400, "POST", "/inventory/opening", two, map[string]any{"item_id": 1, "weight_mg": 1000, "quantity": 1})
+	e.want(400, "POST", "/payments", two, map[string]any{"customer_id": 1, "direction": "receive", "method": "cash", "amount": 5})
+	line := func(itemID any) []map[string]any {
+		return []map[string]any{{"item_id": itemID, "quantity": 1, "unit_price": 1000}}
+	}
+	e.want(400, "POST", "/invoices", two, map[string]any{"kind": "purchase", "customer_id": 1, "lines": line(1)})
+
+	// Shop two works on its own: same item code, and invoice numbers from 1.
+	c2 := e.want(201, "POST", "/customers", two, customer)["id"]
+	i2 := e.want(201, "POST", "/items", two, item)["id"]
+	e.want(400, "POST", "/invoices", two, map[string]any{"kind": "purchase", "customer_id": c2, "lines": line(1)})
+	for want := int64(1); want <= 2; want++ {
+		inv := e.want(201, "POST", "/invoices", two, map[string]any{"kind": "purchase", "customer_id": c2, "lines": line(i2)})
+		if num(inv, "number") != want {
+			t.Fatalf("invoice number = %v, want %d", inv["number"], want)
+		}
+	}
+	e.want(400, "POST", "/payments", two, map[string]any{"customer_id": c2, "invoice_id": 1, "direction": "receive", "method": "cash", "amount": 5})
+
+	// Last line of defence: the database refuses a link between shops.
+	if _, err := pool.Exec(ctx, `UPDATE invoices SET customer_id = 1 WHERE shop_id <> 1`); err == nil {
+		t.Fatal("an invoice of shop two may point at a customer of shop one")
+	}
+}
+
+func TestAutomaticPrice(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	pool, err := postgres.Connect(ctx, os.Getenv("TEST_DB_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	one := e.login("owner", "owner-pass-1")
+	two := e.want(201, "POST", "/auth/signup", "", map[string]string{"shop_name": "b", "name": "b", "username": "bbb", "password": "password-2"})["token"].(string)
+	update := func(want int64) {
+		t.Helper()
+		if n, err := e.svc.Prices.UpdateAll(ctx); err != nil || n != want {
+			t.Fatalf("updated %d shops (%v), want %d", n, err, want)
+		}
+	}
+	latest := func(tok string, want int64) {
+		t.Helper()
+		if p := e.want(200, "GET", "/prices/latest", tok, nil); num(p, "price18_per_gram") != want {
+			t.Fatalf("latest = %v, want %d", p, want)
+		}
+	}
+	update(2)
+	latest(one, 247_047_000)
+	latest(two, 247_047_000)
+	update(0) // same price: no new rows
+
+	auto := func(tok string, want bool) {
+		t.Helper()
+		if m := e.want(200, "GET", "/prices/auto", tok, nil); m["enabled"] != want {
+			t.Fatalf("automatic mode = %v, want %v", m, want)
+		}
+	}
+	auto(one, true)
+
+	// Typing a price switches that shop, and only that one, to manual.
+	e.want(201, "POST", "/prices", one, map[string]int64{"price18_per_gram": 250_000_000})
+	marketBody = strings.ReplaceAll(marketBody, "247,047,000", "247,500,000")
+	update(1)
+	latest(one, 250_000_000)
+	latest(two, 247_500_000)
+	auto(one, false)
+	auto(two, true)
+
+	// The next day: a manual shop keeps its price, an automatic one gets a fresh row.
+	if _, err := pool.Exec(ctx, `UPDATE gold_prices SET created_at = created_at - interval '1 day'`); err != nil {
+		t.Fatal(err)
+	}
+	update(1)
+	latest(one, 250_000_000)
+
+	// Back to automatic takes the market price at once.
+	e.want(403, "PUT", "/prices/auto", e.login("cashier", "cashier-pass-1"), map[string]bool{"enabled": true})
+	e.want(400, "PUT", "/prices/auto", one, map[string]any{})
+	e.want(200, "PUT", "/prices/auto", one, map[string]bool{"enabled": true})
+	latest(one, 247_500_000)
+	auto(one, true)
+
+	marketBody = `broken`
+	e.want(200, "PUT", "/prices/auto", one, map[string]bool{"enabled": true}) // retried later
+	if n, err := e.svc.Prices.UpdateAll(ctx); !errors.Is(err, model.ErrMarket) || n != 0 {
+		t.Fatalf("broken market: %d, %v", n, err)
+	}
+}
+
+func TestMarketPrice(t *testing.T) {
+	e := newEnv(t)
+	owner := e.login("owner", "owner-pass-1")
+	e.want(403, "POST", "/prices/market", e.login("cashier", "cashier-pass-1"), nil)
+	if p := e.want(201, "POST", "/prices/market", owner, nil); num(p, "price18_per_gram") != 247_047_000 || p["source"] != "tgju.org 2026-12-28" {
+		t.Fatalf("price = %v", p)
+	}
+	for _, body := range []string{
+		``, `<html>`, `{"data":[]}`, `{"data":[["1","2"]]}`,
+		`{"data":[["1","5","9","77","0","0","2026/12/28","x"]]}`, // close above the day's high
+		`{"data":[["1","0","9","0","0","0","2026/12/28","x"]]}`,
+		`{"data":[["1","5","9","7","0","0","today","x"]]}`,
+	} {
+		marketBody = body
+		e.want(502, "POST", "/prices/market", owner, nil)
+	}
+	if l := e.want(200, "GET", "/prices", owner, nil); num(l, "total") != 1 {
+		t.Fatalf("a bad answer must not be stored: %v", l)
 	}
 }

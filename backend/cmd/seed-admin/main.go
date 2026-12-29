@@ -1,5 +1,5 @@
-// Command seed-admin creates the first owner account from ADMIN_USERNAME and
-// ADMIN_PASSWORD (and optional ADMIN_NAME). It does nothing if the user already exists.
+// Command seed-admin creates a shop and its owner account from ADMIN_USERNAME and
+// ADMIN_PASSWORD (and optional ADMIN_NAME, SHOP_NAME). It does nothing if the user already exists.
 package main
 
 import (
@@ -30,6 +30,10 @@ func run() error {
 	if name == "" {
 		name = "مدیر"
 	}
+	shop := os.Getenv("SHOP_NAME")
+	if shop == "" {
+		shop = "طلافروشی زرسنج"
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -42,7 +46,7 @@ func run() error {
 	defer pool.Close()
 
 	svc := service.NewAuthService(pool, cfg.JWTSecret)
-	_, err = svc.CreateUser(ctx, name, username, password, model.RoleOwner)
+	_, _, err = svc.Signup(ctx, shop, name, username, password)
 	var inv model.InvalidError
 	if errors.As(err, &inv) && inv.Error() == "username already exists" {
 		fmt.Println("owner already exists, nothing to do")

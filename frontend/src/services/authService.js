@@ -10,8 +10,18 @@ export async function login(credentials) {
   return data;
 }
 
+export async function signup(payload) {
+  const { data } = await axiosInstance.post('/auth/signup', payload);
+  return data;
+}
+
 export async function getMe() {
   const { data } = await axiosInstance.get('/auth/me');
+  return data;
+}
+
+export async function listUsers() {
+  const { data } = await axiosInstance.get('/users');
   return data;
 }
 

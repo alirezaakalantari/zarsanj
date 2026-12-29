@@ -4,9 +4,10 @@ import {
   clearStoredToken,
   getStoredToken,
   setStoredToken,
+  TOKEN_STORAGE_KEY,
   UNAUTHORIZED_EVENT,
 } from '../api/axiosInstance';
-import { getMe, login as loginApi } from '../services/authService';
+import { getMe, login as loginApi, signup as signupApi } from '../services/authService';
 import { parseJwtExpMs } from '../services/format';
 import { AuthContext } from '../hooks/useAuth';
 
@@ -41,13 +42,24 @@ export function AuthProvider({ children }) {
     queryClient.clear();
   }, [queryClient]);
 
-  const login = useCallback(async (credentials) => {
-    const res = await loginApi(credentials);
+  const startSession = useCallback((res) => {
     setStoredToken(res.token);
     setToken(res.token);
     setUser(res.user);
     setExpiringToken('');
     return res.user;
+  }, []);
+  const login = useCallback(async (credentials) => startSession(await loginApi(credentials)), [startSession]);
+  const signup = useCallback(async (form) => startSession(await signupApi(form)), [startSession]);
+
+  // All tabs share one token. When another tab changes the account, start this one again,
+  // or it would show one shop and save into the other.
+  useEffect(() => {
+    const onStorage = (e) => {
+      if (e.key === TOKEN_STORAGE_KEY) window.location.assign('/');
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
   }, []);
 
   // Validate stored token on startup
@@ -113,9 +125,10 @@ export function AuthProvider({ children }) {
       expiresAt,
       expiringSoon,
       login,
+      signup,
       logout,
     }),
-    [token, user, isInitializing, expiresAt, expiringSoon, login, logout]
+    [token, user, isInitializing, expiresAt, expiringSoon, login, signup, logout]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

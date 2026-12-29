@@ -14,6 +14,14 @@ type customerBody struct {
 	Address    string `json:"address"`
 	Notes      string `json:"notes"`
 	Kind       string `json:"kind"`
+	// Owner only. When missing, an update keeps the stored value.
+	OpeningBalance *int64 `json:"opening_balance"`
+	CreditLimit    *int64 `json:"credit_limit"`
+}
+
+// allowed reports whether this user may set the money terms present in the body.
+func (b customerBody) allowed(r *http.Request) bool {
+	return (b.OpeningBalance == nil && b.CreditLimit == nil) || claimsFrom(r.Context()).Role == model.RoleOwner
 }
 
 func (b customerBody) model(id int64) model.Customer {
@@ -25,7 +33,18 @@ func (a *API) createCustomer(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	c, err := a.svc.Customers.Create(r.Context(), in.model(0))
+	if !in.allowed(r) {
+		fail(a.log, w, r, model.ErrForbidden)
+		return
+	}
+	body := in.model(0)
+	if in.OpeningBalance != nil {
+		body.OpeningBalance = *in.OpeningBalance
+	}
+	if in.CreditLimit != nil {
+		body.CreditLimit = *in.CreditLimit
+	}
+	c, err := a.svc.Customers.Create(r.Context(), body)
 	if err != nil {
 		fail(a.log, w, r, err)
 		return
@@ -69,7 +88,11 @@ func (a *API) updateCustomer(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	c, err := a.svc.Customers.Update(r.Context(), in.model(id))
+	if !in.allowed(r) {
+		fail(a.log, w, r, model.ErrForbidden)
+		return
+	}
+	c, err := a.svc.Customers.Update(r.Context(), in.model(id), in.OpeningBalance, in.CreditLimit)
 	if err != nil {
 		fail(a.log, w, r, err)
 		return

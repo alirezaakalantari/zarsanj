@@ -13,6 +13,9 @@ info:
     are basis points of the line's gold amount. VAT (default 1000 bps = 10%) is charged on wage + profit
     of sales and returns only.
 
+    **Shops.** `POST /auth/signup` opens a new, empty shop with its owner. Every request sees only the shop of
+    its token; the id of another shop's record answers 404 (400 inside a request body).
+
     **Auth.** `POST /auth/login` returns a JWT. Send it as `Authorization: Bearer <token>`.
     Roles: `owner` (everything) and `cashier` (customers, read items/prices/stock, invoices, payments,
     customer ledger). Owner-only endpoints are marked.
@@ -22,7 +25,7 @@ info:
 
     **Errors.** Always `{"error":{"code":"...","message":"..."}}` with codes `invalid_json`,
     `invalid_input` (400), `unauthorized` (401), `forbidden` (403), `not_found` (404),
-    `conflict` (409), `internal_error` (500).
+    `conflict` (409), `internal_error` (500), `market_unavailable` (502).
 
     **Lists** return `{"data":[...],"total":N,"limit":L,"offset":O}`; use `limit` (max 200, default 20) and `offset`.
 servers:
@@ -37,6 +40,7 @@ tags:
   - {name: inventory}
   - {name: invoices}
   - {name: payments}
+  - {name: expenses}
   - {name: ledger}
   - {name: reports}
 paths:
@@ -73,6 +77,35 @@ paths:
                   token_type: {type: string, example: Bearer}
                   user: {$ref: "#/components/schemas/User"}
         "401": {$ref: "#/components/responses/Error"}
+  /auth/signup:
+    post:
+      tags: [auth]
+      summary: Open a new shop with its owner account
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [shop_name, name, username, password]
+              properties:
+                shop_name: {type: string}
+                name: {type: string}
+                username: {type: string, minLength: 3, maxLength: 50, description: Unique across all shops}
+                password: {type: string, minLength: 8, maxLength: 72}
+      responses:
+        "201":
+          description: Token and user, as for login
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: {type: string}
+                  token_type: {type: string, example: Bearer}
+                  user: {$ref: "#/components/schemas/User"}
+        "400": {$ref: "#/components/responses/Error"}
   /auth/me:
     get:
       tags: [auth]
@@ -99,6 +132,12 @@ paths:
       responses:
         "201": {description: created, content: {application/json: {schema: {$ref: "#/components/schemas/User"}}}}
         "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+    get:
+      tags: [auth]
+      summary: List users (owner only)
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: "#/components/schemas/User"}}}}}}}
         "403": {$ref: "#/components/responses/Error"}
   /customers:
     get:
@@ -140,7 +179,7 @@ paths:
         "404": {$ref: "#/components/responses/Error"}
     delete:
       tags: [customers]
-      summary: Delete a customer (owner only; 409 if invoices or payments exist)
+      summary: Delete a customer (owner only; 409 if invoices, payments or an opening balance exist)
       responses:
         "204": {description: deleted}
         "404": {$ref: "#/components/responses/Error"}
@@ -153,6 +192,7 @@ paths:
       description: |
         `balance_rial > 0` means the customer owes the shop (debtor); `< 0` means the shop owes them.
         `balance_gold_mg` is the rial balance converted to 18-karat milligrams at today's price (null if no price yet).
+        An opening balance is always the first entry (type `opening`).
         Sales and shop payments raise the balance; purchases, returns and payments received lower it.
       responses:
         "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/Ledger"}}}}
@@ -214,7 +254,7 @@ paths:
         "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/PriceList"}}}}
     post:
       tags: [prices]
-      summary: Record today's price (owner only)
+      summary: Record today's price (owner only); switches the shop to manual mode
       requestBody:
         required: true
         content:
@@ -227,6 +267,33 @@ paths:
       responses:
         "201": {description: created, content: {application/json: {schema: {$ref: "#/components/schemas/PriceView"}}}}
         "400": {$ref: "#/components/responses/Error"}
+  /prices/auto:
+    get:
+      tags: [prices]
+      summary: Whether the shop follows the market price by itself
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: object, properties: {enabled: {type: boolean}}}}}}
+    put:
+      tags: [prices]
+      summary: Switch between automatic and manual price (owner only); turning it on takes the market price at once
+      requestBody:
+        required: true
+        content: {application/json: {schema: {type: object, required: [enabled], properties: {enabled: {type: boolean}}}}}
+      responses:
+        "200": {description: ok, content: {application/json: {schema: {type: object, properties: {enabled: {type: boolean}}}}}}
+        "400": {$ref: "#/components/responses/Error"}
+        "403": {$ref: "#/components/responses/Error"}
+  /prices/market:
+    post:
+      tags: [prices]
+      summary: Read the current market price from tgju.org and record it (owner only)
+      description: >-
+        The server also does this by itself every 10 minutes for every shop in automatic mode
+        (see /prices/auto).
+      responses:
+        "201": {description: created, content: {application/json: {schema: {$ref: "#/components/schemas/PriceView"}}}}
+        "403": {$ref: "#/components/responses/Error"}
+        "502": {$ref: "#/components/responses/Error"}
   /prices/latest:
     get:
       tags: [prices]
@@ -368,6 +435,44 @@ paths:
         "200": {description: ok, content: {application/json: {schema: {$ref: "#/components/schemas/Payment"}}}}
         "400": {$ref: "#/components/responses/Error"}
         "404": {$ref: "#/components/responses/Error"}
+  /expenses:
+    get:
+      tags: [expenses]
+      summary: List shop expenses, newest first (owner only)
+      parameters:
+        - {$ref: "#/components/parameters/from"}
+        - {$ref: "#/components/parameters/to"}
+        - {$ref: "#/components/parameters/limit"}
+        - {$ref: "#/components/parameters/offset"}
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {type: array, items: {$ref: "#/components/schemas/Expense"}}
+                  total: {type: integer}
+                  limit: {type: integer}
+                  offset: {type: integer}
+    post:
+      tags: [expenses]
+      summary: Record an expense (owner only)
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "#/components/schemas/ExpenseInput"}}}
+      responses:
+        "201": {description: created, content: {application/json: {schema: {$ref: "#/components/schemas/Expense"}}}}
+        "400": {$ref: "#/components/responses/Error"}
+  /expenses/{id}:
+    parameters: [{$ref: "#/components/parameters/id"}]
+    delete:
+      tags: [expenses]
+      summary: Delete an expense entered by mistake (owner only)
+      responses:
+        "204": {description: deleted}
+        "404": {$ref: "#/components/responses/Error"}
   /ledger/totals:
     get:
       tags: [ledger]
@@ -423,6 +528,8 @@ paths:
                   purchases_total: {type: integer, format: int64}
                   vat_collected: {type: integer, format: int64}
                   net_margin: {type: integer, format: int64, description: wage_income + profit_income}
+                  expenses_total: {type: integer, format: int64}
+                  net_profit: {type: integer, format: int64, description: net_margin - expenses_total}
   /reports/inventory:
     get:
       tags: [reports]
@@ -488,6 +595,7 @@ components:
         username: {type: string}
         role: {type: string, enum: [owner, cashier]}
         active: {type: boolean}
+        shop_name: {type: string}
         created_at: {type: string, format: date-time}
     CustomerInput:
       type: object
@@ -499,6 +607,15 @@ components:
         address: {type: string}
         notes: {type: string}
         kind: {type: string, enum: [customer, supplier], default: customer}
+        opening_balance:
+          type: integer
+          format: int64
+          description: "Rials owed before using this system; positive = they owe the shop, negative = the shop owes them. Owner only. If missing, an update keeps the stored value."
+        credit_limit:
+          type: integer
+          format: int64
+          minimum: 0
+          description: "Debt in rials at which the client warns; 0 = no limit. The API does not refuse a sale because of it. Owner only. If missing, an update keeps the stored value."
     Customer:
       allOf:
         - {$ref: "#/components/schemas/CustomerInput"}
@@ -514,6 +631,21 @@ components:
         total: {type: integer}
         limit: {type: integer}
         offset: {type: integer}
+    ExpenseInput:
+      type: object
+      required: [category, amount, spent_on]
+      properties:
+        category: {type: string, enum: [rent, salary, utilities, supplies, tax, other]}
+        amount: {type: integer, format: int64, minimum: 1, description: Rials}
+        spent_on: {type: string, format: date, example: "2026-12-31"}
+        notes: {type: string}
+    Expense:
+      allOf:
+        - {$ref: "#/components/schemas/ExpenseInput"}
+        - type: object
+          properties:
+            id: {type: integer, format: int64}
+            created_at: {type: string, format: date-time}
     ItemInput:
       type: object
       required: [name, category, karat]
@@ -545,7 +677,7 @@ components:
       properties:
         id: {type: integer, format: int64}
         price18_per_gram: {type: integer, format: int64}
-        source: {type: string}
+        source: {type: string, description: "`manual`, or `tgju.org 2026-12-28` with the day the market price is from"}
         created_at: {type: string, format: date-time}
     PriceView:
       allOf:
@@ -701,7 +833,7 @@ components:
             type: object
             properties:
               date: {type: string, format: date-time}
-              type: {type: string, enum: [sale, purchase, sale_return, receive, pay, cheque_bounced]}
+              type: {type: string, enum: [opening, sale, purchase, sale_return, receive, pay, cheque_bounced]}
               ref_id: {type: integer, format: int64, description: Invoice or payment id}
               description: {type: string}
               amount: {type: integer, format: int64, description: "Signed: positive raises what the customer owes"}

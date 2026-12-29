@@ -289,18 +289,20 @@ export function ReportsPage() {
             <>
               <div className="kpi-grid">
                 <div className="stat-card">
-                  <span className="stat-label">سود خالص (اجرت + سود)</span>
-                  <span className="stat-value num text-success">
-                    {formatRial(plQuery.data.net_margin)}
+                  <span className="stat-label">سود خالص (پس از هزینه‌ها)</span>
+                  <span
+                    className={`stat-value num ${plQuery.data.net_profit < 0 ? 'text-danger' : 'text-success'}`}
+                  >
+                    {formatRial(plQuery.data.net_profit)}
                   </span>
                 </div>
                 <div className="stat-card">
-                  <span className="stat-label">درآمد اجرت (خالص)</span>
-                  <span className="stat-value num">{formatRial(plQuery.data.wage_income)}</span>
+                  <span className="stat-label">سود ناخالص (اجرت + سود)</span>
+                  <span className="stat-value num">{formatRial(plQuery.data.net_margin)}</span>
                 </div>
                 <div className="stat-card">
-                  <span className="stat-label">سود فروشنده (خالص)</span>
-                  <span className="stat-value num">{formatRial(plQuery.data.profit_income)}</span>
+                  <span className="stat-label">هزینه‌های مغازه</span>
+                  <span className="stat-value num text-danger">{formatRial(plQuery.data.expenses_total)}</span>
                 </div>
                 <div className="stat-card">
                   <span className="stat-label">مالیات بر ارزش افزوده</span>
@@ -337,9 +339,13 @@ export function ReportsPage() {
                       <span>مالیات جمع‌آوری‌شده</span>
                       <span className="num">{formatRial(plQuery.data.vat_collected)}</span>
                     </div>
+                    <div className="summary-row">
+                      <span>هزینه‌های مغازه</span>
+                      <span className="num text-danger">{formatRial(-plQuery.data.expenses_total)}</span>
+                    </div>
                     <div className="summary-row total">
-                      <span>حاشیه سود خالص فروشگاه</span>
-                      <span className="num text-gold">{formatRial(plQuery.data.net_margin)}</span>
+                      <span>سود خالص (اجرت + سود − هزینه‌ها)</span>
+                      <span className="num text-gold">{formatRial(plQuery.data.net_profit)}</span>
                     </div>
                   </div>
                 </div>

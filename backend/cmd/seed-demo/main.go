@@ -1,5 +1,5 @@
 // Command seed-demo fills an EMPTY database with made-up shop data for a presentation.
-// It needs CASHIER_PASSWORD for the demo "cashier" account and refuses a database in use.
+// It needs CASHIER_PASSWORD for the demo "cashier" account and changes nothing in a database in use.
 package main
 
 import (
@@ -36,7 +36,12 @@ func run() error {
 		return err
 	}
 	defer pool.Close()
-	if err := demo.Seed(ctx, pool, service.Config{JWTSecret: cfg.JWTSecret, VATBps: cfg.VATBps}, password); err != nil {
+	err = demo.Seed(ctx, pool, service.Config{JWTSecret: cfg.JWTSecret, VATBps: cfg.VATBps, MarketURL: cfg.MarketURL}, password)
+	if errors.Is(err, demo.ErrNotEmpty) {
+		fmt.Println("database already has shop data, nothing to do")
+		return nil
+	}
+	if err != nil {
 		return err
 	}
 	fmt.Println("demo data created")

@@ -111,6 +111,42 @@ func (a *API) createPrice(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusCreated, p)
 }
 
+func (a *API) marketPrice(w http.ResponseWriter, r *http.Request) {
+	p, err := a.svc.Prices.Market(r.Context(), claimsFrom(r.Context()).UserID)
+	if err != nil {
+		fail(a.log, w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusCreated, p)
+}
+
+func (a *API) autoPrice(w http.ResponseWriter, r *http.Request) {
+	on, err := a.svc.Prices.Auto(r.Context())
+	if err != nil {
+		fail(a.log, w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]bool{"enabled": on})
+}
+
+func (a *API) setAutoPrice(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.Enabled == nil {
+		badRequest(w, "enabled is required")
+		return
+	}
+	if err := a.svc.Prices.SetAuto(r.Context(), *in.Enabled); err != nil {
+		fail(a.log, w, r, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]bool{"enabled": *in.Enabled})
+}
+
 func (a *API) latestPrice(w http.ResponseWriter, r *http.Request) {
 	p, err := a.svc.Prices.Latest(r.Context())
 	if err != nil {

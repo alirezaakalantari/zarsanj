@@ -5,6 +5,7 @@ import { BalancesPage } from './pagelayouts/BalancesPage';
 import { CustomerDetailPage } from './pagelayouts/CustomerDetailPage';
 import { CustomersPage } from './pagelayouts/CustomersPage';
 import { DashboardPage } from './pagelayouts/DashboardPage';
+import { ExpensesPage } from './pagelayouts/ExpensesPage';
 import { InventoryPage } from './pagelayouts/InventoryPage';
 import { InvoiceCreatePage } from './pagelayouts/InvoiceCreatePage';
 import { InvoiceDetailPage } from './pagelayouts/InvoiceDetailPage';
@@ -15,12 +16,14 @@ import { NotFoundPage } from './pagelayouts/NotFoundPage';
 import { PaymentsPage } from './pagelayouts/PaymentsPage';
 import { PricesPage } from './pagelayouts/PricesPage';
 import { ReportsPage } from './pagelayouts/ReportsPage';
+import { SignupPage } from './pagelayouts/SignupPage';
 import { UsersPage } from './pagelayouts/UsersPage';
 
 export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/signup" element={<SignupPage />} />
 
       <Route
         element={
@@ -53,6 +56,14 @@ export default function App() {
           element={
             <RoleRoute role="owner">
               <ReportsPage />
+            </RoleRoute>
+          }
+        />
+        <Route
+          path="expenses"
+          element={
+            <RoleRoute role="owner">
+              <ExpensesPage />
             </RoleRoute>
           }
         />

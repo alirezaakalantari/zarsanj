@@ -10,23 +10,26 @@ import (
 	"github.com/alirezaakalantari/zarsanj/backend/internal/model"
 	"github.com/alirezaakalantari/zarsanj/backend/internal/repository"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/bcrypt"
 )
 
 const tokenTTL = 12 * time.Hour
 
 type AuthService struct {
+	db     DB
 	users  *repository.UserRepository
 	secret []byte
 }
 
 func NewAuthService(db DB, secret string) *AuthService {
-	return &AuthService{users: repository.NewUserRepository(db), secret: []byte(secret)}
+	return &AuthService{db: db, users: repository.NewUserRepository(db), secret: []byte(secret)}
 }
 
 // Claims is what the middleware puts in the request context.
 type Claims struct {
 	UserID int64
+	ShopID int64
 	Role   string
 }
 
@@ -46,17 +49,22 @@ func (s *AuthService) Login(ctx context.Context, username, password string) (str
 	if bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil || u.ID == 0 || !u.Active {
 		return "", model.User{}, model.ErrUnauthorized
 	}
+	tok, err := s.token(u)
+	return tok, u, err
+}
+
+func (s *AuthService) token(u model.User) (string, error) {
 	claims := jwt.RegisteredClaims{
 		Subject:   strconv.FormatInt(u.ID, 10),
 		IssuedAt:  jwt.NewNumericDate(time.Now()),
 		ExpiresAt: jwt.NewNumericDate(time.Now().Add(tokenTTL)),
 	}
-	tok, err := jwt.NewWithClaims(jwt.SigningMethodHS256, roleClaims{u.Role, claims}).SignedString(s.secret)
-	return tok, u, err
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, roleClaims{u.Role, u.ShopID, claims}).SignedString(s.secret)
 }
 
 type roleClaims struct {
 	Role string `json:"role"`
+	Shop int64  `json:"shop"`
 	jwt.RegisteredClaims
 }
 
@@ -69,18 +77,49 @@ func (s *AuthService) Parse(token string) (Claims, error) {
 		return Claims{}, model.ErrUnauthorized
 	}
 	id, err := strconv.ParseInt(rc.Subject, 10, 64)
-	if err != nil {
+	if err != nil || rc.Shop <= 0 {
 		return Claims{}, model.ErrUnauthorized
 	}
-	return Claims{UserID: id, Role: rc.Role}, nil
+	return Claims{UserID: id, ShopID: rc.Shop, Role: rc.Role}, nil
 }
 
 func (s *AuthService) Me(ctx context.Context, id int64) (model.User, error) {
 	return s.users.ByID(ctx, id)
 }
 
-// CreateUser validates and stores a new user with a bcrypt-hashed password.
+// Users lists the accounts of the shop, oldest first.
+func (s *AuthService) Users(ctx context.Context) ([]model.User, error) { return s.users.List(ctx) }
+
+// Signup opens a new, empty shop with its owner account and logs that owner in.
+func (s *AuthService) Signup(ctx context.Context, shopName, name, username, password string) (string, model.User, error) {
+	shopName = trim(shopName)
+	if shopName == "" || len(shopName) > 200 {
+		return "", model.User{}, model.Invalid("shop_name is required (max 200 bytes)")
+	}
+	var u model.User
+	err := inTx(ctx, s.db, func(tx pgx.Tx) error {
+		users := repository.NewUserRepository(tx)
+		id, err := users.CreateShop(ctx, shopName)
+		if err != nil {
+			return err
+		}
+		u, err = createUser(repository.WithShop(ctx, id), users, name, username, password, model.RoleOwner)
+		return err
+	})
+	if err != nil {
+		return "", model.User{}, err
+	}
+	tok, err := s.token(u)
+	return tok, u, err
+}
+
+// CreateUser adds an account to the shop in ctx.
 func (s *AuthService) CreateUser(ctx context.Context, name, username, password, role string) (model.User, error) {
+	return createUser(ctx, s.users, name, username, password, role)
+}
+
+// createUser validates and stores a new user with a bcrypt-hashed password.
+func createUser(ctx context.Context, users *repository.UserRepository, name, username, password, role string) (model.User, error) {
 	name, username = trim(name), strings.ToLower(trim(username))
 	switch {
 	case name == "":
@@ -96,7 +135,7 @@ func (s *AuthService) CreateUser(ctx context.Context, name, username, password, 
 	if err != nil {
 		return model.User{}, err
 	}
-	u, err := s.users.Create(ctx, model.User{Name: name, Username: username, PasswordHash: string(hash), Role: role})
+	u, err := users.Create(ctx, model.User{Name: name, Username: username, PasswordHash: string(hash), Role: role})
 	if errors.Is(err, model.ErrConflict) {
 		return model.User{}, model.Invalid("username already exists")
 	}

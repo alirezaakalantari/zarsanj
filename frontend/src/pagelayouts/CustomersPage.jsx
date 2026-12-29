@@ -17,7 +17,7 @@ import {
 } from '../hooks/useCustomers';
 import { useDebounce } from '../hooks/useDebounce';
 import { useToast } from '../hooks/useToast';
-import { normalizeDigits } from '../services/calc';
+import { normalizeDigits, parseIntegerInput } from '../services/calc';
 import { localizeErrorMessage } from '../services/format';
 import { validateCustomerForm } from '../services/validators';
 
@@ -28,6 +28,9 @@ const EMPTY_FORM = {
   address: '',
   notes: '',
   kind: 'customer',
+  opening_amount: '',
+  opening_side: 'debtor',
+  credit_limit: '',
 };
 
 const LIMIT = 20;
@@ -78,6 +81,9 @@ export function CustomersPage() {
       address: customer.address || '',
       notes: customer.notes || '',
       kind: customer.kind || 'customer',
+      opening_amount: customer.opening_balance ? String(Math.abs(customer.opening_balance)) : '',
+      opening_side: customer.opening_balance < 0 ? 'creditor' : 'debtor',
+      credit_limit: customer.credit_limit ? String(customer.credit_limit) : '',
     });
     setFormErrors({});
     setSubmitError('');
@@ -99,6 +105,12 @@ export function CustomersPage() {
       notes: form.notes.trim(),
       kind: form.kind,
     };
+    // Owner only; the API refuses these fields from a cashier.
+    if (isOwner) {
+      const opening = parseIntegerInput(form.opening_amount);
+      payload.opening_balance = form.opening_side === 'creditor' && opening ? -opening : opening;
+      payload.credit_limit = parseIntegerInput(form.credit_limit);
+    }
 
     try {
       if (editing) {
@@ -328,6 +340,52 @@ export function CustomersPage() {
                 onChange={(e) => setForm((f) => ({ ...f, national_id: normalizeDigits(e.target.value) }))}
               />
             </Field>
+            {isOwner && (
+              <>
+                <Field
+                  label="مانده اول دوره (ریال)"
+                  htmlFor="cust-opening"
+                  error={formErrors.opening_amount}
+                  hint="حساب قبل از شروع کار با زرسنج"
+                >
+                  <input
+                    id="cust-opening"
+                    type="text"
+                    inputMode="numeric"
+                    className={`input ltr${formErrors.opening_amount ? ' has-error' : ''}`}
+                    value={form.opening_amount}
+                    onChange={(e) => setForm((f) => ({ ...f, opening_amount: e.target.value }))}
+                  />
+                </Field>
+                <Field label="وضعیت مانده" htmlFor="cust-opening-side">
+                  <select
+                    id="cust-opening-side"
+                    className="select"
+                    value={form.opening_side}
+                    onChange={(e) => setForm((f) => ({ ...f, opening_side: e.target.value }))}
+                  >
+                    <option value="debtor">بدهکار (به ما بدهی دارد)</option>
+                    <option value="creditor">بستانکار (از ما طلب دارد)</option>
+                  </select>
+                </Field>
+                <Field
+                  label="سقف اعتبار (ریال)"
+                  htmlFor="cust-credit"
+                  className="col-span-2"
+                  error={formErrors.credit_limit}
+                  hint="با رد شدن بدهی از این مبلغ، هنگام فروش هشدار داده می‌شود. خالی = بدون سقف"
+                >
+                  <input
+                    id="cust-credit"
+                    type="text"
+                    inputMode="numeric"
+                    className={`input ltr${formErrors.credit_limit ? ' has-error' : ''}`}
+                    value={form.credit_limit}
+                    onChange={(e) => setForm((f) => ({ ...f, credit_limit: e.target.value }))}
+                  />
+                </Field>
+              </>
+            )}
             <Field label="آدرس" htmlFor="cust-address" className="col-span-2">
               <input
                 id="cust-address"
@@ -356,7 +414,7 @@ export function CustomersPage() {
         title="حذف طرف‌حساب"
         message={
           deleteTarget
-            ? `آیا از حذف «${deleteTarget.name}» اطمینان دارید؟ در صورت وجود فاکتور یا پرداخت، حذف انجام نخواهد شد.`
+            ? `آیا از حذف «${deleteTarget.name}» اطمینان دارید؟ در صورت وجود فاکتور، پرداخت یا مانده اول دوره، حذف انجام نخواهد شد.`
             : ''
         }
         confirmLabel="حذف"

@@ -113,6 +113,16 @@ export const LEDGER_TYPE_LABELS = {
   receive: 'دریافت',
   pay: 'پرداخت',
   cheque_bounced: 'برگشت چک',
+  opening: 'مانده اول دوره',
+};
+
+export const EXPENSE_CATEGORY_LABELS = {
+  rent: 'اجاره',
+  salary: 'حقوق و دستمزد',
+  utilities: 'قبض‌ها',
+  supplies: 'ملزومات',
+  tax: 'مالیات و عوارض',
+  other: 'سایر',
 };
 
 /**
@@ -126,6 +136,7 @@ const ERROR_PATTERNS = [
   [/gold price \(record one first\) not found/i, () => 'هنوز قیمت روز طلا ثبت نشده است. ابتدا قیمت 18 عیار را ثبت کنید.'],
   [/opening stock was already recorded for this item/i, () => 'موجودی اول دوره قبلاً برای این کالا ثبت شده است.'],
   [/username already exists/i, () => 'این نام کاربری قبلاً ثبت شده است.'],
+  [/market price is unavailable/i, () => 'دریافت قیمت بازار ممکن نشد. اینترنت را بررسی کنید یا قیمت را دستی ثبت کنید.'],
   [/mobile must look like 09123456789/i, () => 'شماره موبایل باید با 09 شروع شود و 11 رقم باشد.'],
   [/national_id must be 10 digits/i, () => 'کد ملی باید دقیقاً 10 رقم باشد.'],
   [/a purchase has no seller profit/i, () => 'فاکتور خرید سود فروشنده ندارد.'],
